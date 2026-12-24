@@ -13,6 +13,8 @@ updates:
       actions:
         patterns: ["*"]
     open-pull-requests-limit: 5
+    cooldown:
+      default-days: 7
 
   - package-ecosystem: gomod
     directory: /
@@ -27,6 +29,8 @@ updates:
       minor-and-patch:
         update-types: ["minor", "patch"]
     open-pull-requests-limit: 5
+    cooldown:
+      default-days: 7
 
   - package-ecosystem: gomod
     directory: /tools/lint
@@ -41,3 +45,5 @@ updates:
       lint-tools:
         patterns: ["*"]
     open-pull-requests-limit: 5
+    cooldown:
+      default-days: 7
