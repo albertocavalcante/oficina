@@ -134,7 +134,7 @@ func (s *Server) handleStreamLogs(w http.ResponseWriter, r *http.Request) {
 	// Send existing logs first.
 	for _, line := range s.store.GetLogs(jobID) {
 		data, _ := json.Marshal(line)
-		_, _ = fmt.Fprintf(w, "data: %s\n\n", data) //nolint:gosec // SSE stream, not HTML
+		_, _ = fmt.Fprintf(w, "data: %s\n\n", data)
 	}
 	flusher.Flush()
 

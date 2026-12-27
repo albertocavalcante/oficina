@@ -9,6 +9,11 @@ import (
 	"github.com/albertocavalcante/oficina/internal/models"
 )
 
+const (
+	testWorker = "worker-1"
+	testStream = "stdout"
+)
+
 const agentStatusBusy = "busy"
 
 // --- Helpers ---
@@ -251,7 +256,7 @@ func TestCancelJob(t *testing.T) {
 func TestRegisterAgent(t *testing.T) {
 	s := New()
 	agent := s.RegisterAgent(&models.AgentRegisterRequest{
-		Name:   "worker-1",
+		Name:   testWorker,
 		OS:     "linux",
 		Arch:   "amd64",
 		Labels: []string{"gpu"},
@@ -260,8 +265,8 @@ func TestRegisterAgent(t *testing.T) {
 	if agent.ID == "" {
 		t.Error("expected non-empty ID")
 	}
-	if agent.Name != "worker-1" {
-		t.Errorf("expected name %q, got %q", "worker-1", agent.Name)
+	if agent.Name != testWorker {
+		t.Errorf("expected name %q, got %q", testWorker, agent.Name)
 	}
 	if agent.Status != agentStatusOnline {
 		t.Errorf("expected online, got %q", agent.Status)
@@ -270,7 +275,7 @@ func TestRegisterAgent(t *testing.T) {
 	// Re-register with same name updates fields, keeps ID.
 	originalID := agent.ID
 	updated := s.RegisterAgent(&models.AgentRegisterRequest{
-		Name:   "worker-1",
+		Name:   testWorker,
 		OS:     "darwin",
 		Arch:   "arm64",
 		Labels: []string{"m1"},
@@ -368,7 +373,7 @@ func TestAppendAndGetLogs(t *testing.T) {
 	job := mustCreateJob(t, s, "echo log test")
 
 	lines := []models.LogLine{
-		{Timestamp: time.Now(), Stream: "stdout", Text: "line 1"},
+		{Timestamp: time.Now(), Stream: testStream, Text: "line 1"},
 		{Timestamp: time.Now(), Stream: "stderr", Text: "line 2"},
 	}
 	s.AppendLogs(job.ID, lines)
@@ -393,7 +398,7 @@ func TestSubscribeLogs(t *testing.T) {
 
 	ch := s.SubscribeLogs(job.ID)
 
-	line := models.LogLine{Timestamp: time.Now(), Stream: "stdout", Text: "hello"}
+	line := models.LogLine{Timestamp: time.Now(), Stream: testStream, Text: "hello"}
 	s.AppendLogs(job.ID, []models.LogLine{line})
 
 	select {
@@ -420,7 +425,7 @@ func TestSubscribeLogsFanOut(t *testing.T) {
 	ch1 := s.SubscribeLogs(job.ID)
 	ch2 := s.SubscribeLogs(job.ID)
 
-	line := models.LogLine{Timestamp: time.Now(), Stream: "stdout", Text: "broadcast"}
+	line := models.LogLine{Timestamp: time.Now(), Stream: testStream, Text: "broadcast"}
 	s.AppendLogs(job.ID, []models.LogLine{line})
 
 	for i, ch := range []chan models.LogLine{ch1, ch2} {
@@ -450,7 +455,7 @@ func TestSubscribeLogsSlowSubscriber(t *testing.T) {
 	for i := range total {
 		lines = append(lines, models.LogLine{
 			Timestamp: time.Now(),
-			Stream:    "stdout",
+			Stream:    testStream,
 			Text:      fmt.Sprintf("line-%d", i),
 		})
 	}
@@ -485,7 +490,7 @@ func TestConcurrency(t *testing.T) {
 				_ = s.CompleteJob(claimed.ID, &models.AgentJobResult{ExitCode: 0})
 			}
 			s.AppendLogs(job.ID, []models.LogLine{
-				{Timestamp: time.Now(), Stream: "stdout", Text: "line"},
+				{Timestamp: time.Now(), Stream: testStream, Text: "line"},
 			})
 			s.ListJobs()
 			s.ListAgents()

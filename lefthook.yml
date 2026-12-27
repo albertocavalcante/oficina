@@ -61,14 +61,9 @@ pre-commit:
       fail_text: "Fix go vet issues before committing"
 
     golangci-lint:
-      glob: "*.go"
-      run: |
-        if command -v golangci-lint &> /dev/null; then
-          golangci-lint run
-        elif [ -f tools/lint/go.mod ]; then
-          go tool -modfile=tools/lint/go.mod golangci-lint run
-        fi
-      fail_text: "Fix lint issues. Install: brew install golangci-lint"
+      glob: "*.{go,mod,sum,toml}"
+      run: just lint
+      fail_text: "Run 'just lint' to reproduce lint issues"
 
 commit-msg:
   commands:
