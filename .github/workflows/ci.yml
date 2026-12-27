@@ -39,6 +39,9 @@ jobs:
       - name: Vet
         run: go vet ./...
 
+      - name: Verify lint configuration
+        run: go tool -modfile=tools/lint/go.mod golangci-lint config verify
+
       - name: Lint
         run: go tool -modfile=tools/lint/go.mod golangci-lint run
 
@@ -47,7 +50,7 @@ jobs:
 
       - name: SonarCloud Analysis
         if: matrix.go-version == 'stable'
-        uses: SonarSource/sonarcloud-github-action@383f7e52eae3ab0510c3cb0e7d9d150bbaeab838 # v3
+        uses: SonarSource/sonarcloud-github-action@383f7e52eae3ab0510c3cb0e7d9d150bbaeab838 # v3.1.0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}

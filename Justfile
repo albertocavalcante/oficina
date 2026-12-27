@@ -165,6 +165,7 @@ test-ci:
 
 # Run linter
 lint:
+    go tool -modfile=tools/lint/go.mod golangci-lint config verify
     go tool -modfile=tools/lint/go.mod golangci-lint run
 
 # Format code

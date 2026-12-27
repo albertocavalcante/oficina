@@ -29,36 +29,36 @@ enable = [
   "whitespace",
 ]
 
-[linters-settings.gocyclo]
+[linters.settings.gocyclo]
 min-complexity = 40
 
-[linters-settings.mnd]
+[linters.settings.mnd]
 ignored-functions = ["strconv.ParseFloat", "strconv.ParseInt", "strconv.ParseUint", "strconv.FormatFloat", "strconv.FormatInt", "strconv.FormatUint"]
 
-[linters-settings.gocritic]
+[linters.settings.gocritic]
 enabled-tags = ["diagnostic", "style", "performance"]
 disabled-checks = ["hugeParam"]
 
-[linters-settings.nakedret]
+[linters.settings.nakedret]
 max-func-lines = 30
 
-[linters-settings.nolintlint]
+[linters.settings.nolintlint]
 require-explanation = true
 require-specific = true
 
-[linters-settings.exhaustive]
+[linters.settings.exhaustive]
 default-signifies-exhaustive = true
 
-[[issues.exclude-rules]]
-path = "_test\\.go"
+[[linters.exclusions.rules]]
+path = "_test\\.go$"
 linters = ["mnd", "funlen", "gocyclo", "dupl", "goconst"]
 
-[[issues.exclude-rules]]
-path = "_testing\\.go"
+[[linters.exclusions.rules]]
+path = "_testing\\.go$"
 linters = ["mnd", "funlen", "gocyclo", "dupl", "goconst"]
 
-[[issues.exclude-rules]]
-path = "e2e/"
+[[linters.exclusions.rules]]
+path = "(^|/)e2e/"
 linters = ["mnd", "funlen", "gocyclo", "dupl", "goconst"]
 
 [formatters]

@@ -65,7 +65,7 @@ func Run(ctx context.Context, job *models.Job, onLine func(models.LogLine)) Resu
 	return Result{ExitCode: 0}
 }
 
-func shellCommand(shell string) (string, string) {
+func shellCommand(shell string) (executable, flag string) {
 	if shell != "" {
 		switch shell {
 		case "pwsh", "powershell":

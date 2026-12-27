@@ -172,14 +172,15 @@ func (s *Store) RegisterAgent(req *models.AgentRegisterRequest) *models.Agent {
 
 	// Check if agent with same name exists.
 	for _, a := range s.agents {
-		if a.Name == req.Name {
-			a.OS = req.OS
-			a.Arch = req.Arch
-			a.Labels = req.Labels
-			a.Status = agentStatusOnline
-			a.LastSeen = time.Now()
-			return a
+		if a.Name != req.Name {
+			continue
 		}
+		a.OS = req.OS
+		a.Arch = req.Arch
+		a.Labels = req.Labels
+		a.Status = agentStatusOnline
+		a.LastSeen = time.Now()
+		return a
 	}
 
 	agent := &models.Agent{
