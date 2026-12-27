@@ -498,7 +498,7 @@ func TestStreamLogsCompletedJob(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	req, err := http.NewRequestWithContext(ctx, "GET", srv.URL+"/api/jobs/"+job.ID+"/stream", nil)
+	req, err := http.NewRequestWithContext(ctx, "GET", srv.URL+"/api/jobs/"+job.ID+"/stream", http.NoBody)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -538,7 +538,7 @@ func TestStreamLogsLiveDelivery(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	req, err := http.NewRequestWithContext(ctx, "GET", srv.URL+"/api/jobs/"+job.ID+"/stream", nil)
+	req, err := http.NewRequestWithContext(ctx, "GET", srv.URL+"/api/jobs/"+job.ID+"/stream", http.NoBody)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -633,7 +633,7 @@ func TestStreamLogsKeepaliveAndDoneAfterTimeout(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	req, err := http.NewRequestWithContext(ctx, "GET", testSrv.URL+"/api/jobs/"+job.ID+"/stream", nil)
+	req, err := http.NewRequestWithContext(ctx, "GET", testSrv.URL+"/api/jobs/"+job.ID+"/stream", http.NoBody)
 	if err != nil {
 		t.Fatal(err)
 	}

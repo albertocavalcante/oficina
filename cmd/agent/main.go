@@ -149,7 +149,7 @@ func (a *agentRunner) register(ctx context.Context) (*models.Agent, error) {
 }
 
 func (a *agentRunner) pollForJob(ctx context.Context) (*models.Job, error) {
-	req, err := http.NewRequestWithContext(ctx, "GET", a.serverURL+"/api/agent/next", nil)
+	req, err := http.NewRequestWithContext(ctx, "GET", a.serverURL+"/api/agent/next", http.NoBody)
 	if err != nil {
 		return nil, err
 	}
