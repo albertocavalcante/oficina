@@ -135,7 +135,7 @@ func (a *agentRunner) register(ctx context.Context) (*models.Agent, error) {
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
 
-	resp, err := a.client.Do(httpReq) //nolint:gosec // URL is from user-provided --server flag
+	resp, err := a.client.Do(httpReq)
 	if err != nil {
 		return nil, err
 	}
@@ -155,7 +155,7 @@ func (a *agentRunner) pollForJob(ctx context.Context) (*models.Job, error) {
 	}
 	req.Header.Set("X-Agent-ID", a.agentID)
 
-	resp, err := a.pollClient.Do(req) //nolint:gosec // URL is from user-provided --server flag
+	resp, err := a.pollClient.Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -237,7 +237,7 @@ func (a *agentRunner) sendLogs(ctx context.Context, jobID string, lines []models
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Agent-ID", a.agentID)
 
-	resp, err := a.client.Do(req) //nolint:gosec // URL is from user-provided --server flag
+	resp, err := a.client.Do(req)
 	if err != nil {
 		a.logger.Error("failed to send logs", "error", err)
 		return
@@ -259,7 +259,7 @@ func (a *agentRunner) sendResult(ctx context.Context, jobID string, result *exec
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Agent-ID", a.agentID)
 
-	resp, err := a.client.Do(req) //nolint:gosec // URL is from user-provided --server flag
+	resp, err := a.client.Do(req)
 	if err != nil {
 		a.logger.Error("failed to send result", "error", err)
 		return

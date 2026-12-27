@@ -17,6 +17,14 @@ import (
 	"github.com/albertocavalcante/oficina/internal/store"
 )
 
+const (
+	testOS      = "linux"
+	testStream  = "stdout"
+	testCommand = "echo hi"
+	testArch    = "amd64"
+	testLogText = "hello"
+)
+
 // --- Helpers ---
 
 func newTestServer(t *testing.T) (http.Handler, *store.Store) {
@@ -47,7 +55,7 @@ func doRequest(t *testing.T, handler http.Handler, method, path string, body any
 		}
 		reqBody = bytes.NewReader(b)
 	}
-	req := httptest.NewRequest(method, path, reqBody)
+	req := httptest.NewRequestWithContext(t.Context(), method, path, reqBody)
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -139,7 +147,7 @@ func TestCreateJob(t *testing.T) {
 	}
 
 	// Empty name defaults to "job".
-	rec = doRequest(t, handler, "POST", "/api/jobs", models.SubmitJobRequest{Command: "echo hi"})
+	rec = doRequest(t, handler, "POST", "/api/jobs", models.SubmitJobRequest{Command: testCommand})
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d", rec.Code)
 	}
@@ -149,7 +157,7 @@ func TestCreateJob(t *testing.T) {
 	}
 
 	// Invalid JSON → 400.
-	req := httptest.NewRequest("POST", "/api/jobs", strings.NewReader("{bad"))
+	req := httptest.NewRequestWithContext(t.Context(), "POST", "/api/jobs", strings.NewReader("{bad"))
 	rec = httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
 	if rec.Code != http.StatusBadRequest {
@@ -184,7 +192,7 @@ func TestListJobs(t *testing.T) {
 func TestGetJob(t *testing.T) {
 	handler, s := newTestServer(t)
 
-	job := s.CreateJob(&models.SubmitJobRequest{Name: "get-test", Command: "echo hi"})
+	job := s.CreateJob(&models.SubmitJobRequest{Name: "get-test", Command: testCommand})
 
 	// Found → 200.
 	rec := doRequest(t, handler, "GET", "/api/jobs/"+job.ID, nil)
@@ -205,17 +213,17 @@ func TestGetJob(t *testing.T) {
 
 func TestCancelJob(t *testing.T) {
 	handler, s := newTestServer(t)
-	agent := s.RegisterAgent(&models.AgentRegisterRequest{Name: "cancel-agent", OS: "linux", Arch: "amd64"})
+	agent := s.RegisterAgent(&models.AgentRegisterRequest{Name: "cancel-agent", OS: testOS, Arch: testArch})
 
 	// Pending → 204.
-	job := s.CreateJob(&models.SubmitJobRequest{Name: "cancel-test", Command: "echo hi"})
+	job := s.CreateJob(&models.SubmitJobRequest{Name: "cancel-test", Command: testCommand})
 	rec := doRequest(t, handler, "POST", "/api/jobs/"+job.ID+"/cancel", nil)
 	if rec.Code != http.StatusNoContent {
 		t.Errorf("expected 204, got %d: %s", rec.Code, rec.Body.String())
 	}
 
 	// Running → 400.
-	job2 := s.CreateJob(&models.SubmitJobRequest{Name: "running-test", Command: "echo hi"})
+	job2 := s.CreateJob(&models.SubmitJobRequest{Name: "running-test", Command: testCommand})
 	s.ClaimJob(agent.ID)
 	rec = doRequest(t, handler, "POST", "/api/jobs/"+job2.ID+"/cancel", nil)
 	if rec.Code != http.StatusBadRequest {
@@ -231,7 +239,7 @@ func TestCancelJob(t *testing.T) {
 
 func TestGetLogs(t *testing.T) {
 	handler, s := newTestServer(t)
-	job := s.CreateJob(&models.SubmitJobRequest{Name: "log-test", Command: "echo hi"})
+	job := s.CreateJob(&models.SubmitJobRequest{Name: "log-test", Command: testCommand})
 
 	// Empty → [].
 	rec := doRequest(t, handler, "GET", "/api/jobs/"+job.ID+"/logs", nil)
@@ -245,12 +253,12 @@ func TestGetLogs(t *testing.T) {
 
 	// With logs → returns them.
 	s.AppendLogs(job.ID, []models.LogLine{
-		{Timestamp: time.Now(), Stream: "stdout", Text: "hello"},
+		{Timestamp: time.Now(), Stream: testStream, Text: testLogText},
 	})
 	rec = doRequest(t, handler, "GET", "/api/jobs/"+job.ID+"/logs", nil)
 	logs = decodeJSON[[]models.LogLine](t, rec)
-	if len(logs) != 1 || logs[0].Text != "hello" {
-		t.Errorf("expected 1 log line %q, got %v", "hello", logs)
+	if len(logs) != 1 || logs[0].Text != testLogText {
+		t.Errorf("expected 1 log line %q, got %v", testLogText, logs)
 	}
 }
 
@@ -261,7 +269,7 @@ func TestRegisterAgent(t *testing.T) {
 
 	// Valid → 200 + agent.
 	rec := doRequest(t, handler, "POST", "/api/agents/register", models.AgentRegisterRequest{
-		Name: "worker-1", OS: "linux", Arch: "amd64",
+		Name: "worker-1", OS: testOS, Arch: testArch,
 	})
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
@@ -275,7 +283,7 @@ func TestRegisterAgent(t *testing.T) {
 	}
 
 	// Missing name → 400.
-	rec = doRequest(t, handler, "POST", "/api/agents/register", models.AgentRegisterRequest{OS: "linux"})
+	rec = doRequest(t, handler, "POST", "/api/agents/register", models.AgentRegisterRequest{OS: testOS})
 	if rec.Code != http.StatusBadRequest {
 		t.Errorf("expected 400, got %d", rec.Code)
 	}
@@ -295,7 +303,7 @@ func TestListAgents(t *testing.T) {
 	}
 
 	// After register → 1 agent.
-	s.RegisterAgent(&models.AgentRegisterRequest{Name: "a1", OS: "linux", Arch: "amd64"})
+	s.RegisterAgent(&models.AgentRegisterRequest{Name: "a1", OS: testOS, Arch: testArch})
 	rec = doRequest(t, handler, "GET", "/api/agents", nil)
 	agents = decodeJSON[[]models.Agent](t, rec)
 	if len(agents) != 1 {
@@ -305,7 +313,7 @@ func TestListAgents(t *testing.T) {
 
 func TestHeartbeat(t *testing.T) {
 	handler, s := newTestServer(t)
-	agent := s.RegisterAgent(&models.AgentRegisterRequest{Name: "hb", OS: "linux", Arch: "amd64"})
+	agent := s.RegisterAgent(&models.AgentRegisterRequest{Name: "hb", OS: testOS, Arch: testArch})
 
 	// Valid → 204.
 	rec := doRequest(t, handler, "POST", "/api/agent/heartbeat", nil, "X-Agent-ID", agent.ID)
@@ -330,8 +338,8 @@ func TestHeartbeat(t *testing.T) {
 
 func TestClaimJobImmediate(t *testing.T) {
 	handler, s := newTestServer(t)
-	agent := s.RegisterAgent(&models.AgentRegisterRequest{Name: "claimer", OS: "linux", Arch: "amd64"})
-	s.CreateJob(&models.SubmitJobRequest{Name: "claim-test", Command: "echo hi"})
+	agent := s.RegisterAgent(&models.AgentRegisterRequest{Name: "claimer", OS: testOS, Arch: testArch})
+	s.CreateJob(&models.SubmitJobRequest{Name: "claim-test", Command: testCommand})
 
 	rec := doRequest(t, handler, "GET", "/api/agent/next", nil, "X-Agent-ID", agent.ID)
 	if rec.Code != http.StatusOK {
@@ -354,10 +362,10 @@ func TestClaimJobMissingHeader(t *testing.T) {
 
 func TestClaimJobContextCancel(t *testing.T) {
 	handler, s := newTestServer(t)
-	agent := s.RegisterAgent(&models.AgentRegisterRequest{Name: "cancel-agent", OS: "linux", Arch: "amd64"})
+	agent := s.RegisterAgent(&models.AgentRegisterRequest{Name: "cancel-agent", OS: testOS, Arch: testArch})
 
 	ctx, cancel := context.WithCancel(context.Background())
-	req := httptest.NewRequest("GET", "/api/agent/next", nil).WithContext(ctx)
+	req := httptest.NewRequestWithContext(ctx, "GET", "/api/agent/next", nil)
 	req.Header.Set("X-Agent-ID", agent.ID)
 	rec := httptest.NewRecorder()
 
@@ -382,13 +390,13 @@ func TestClaimJobContextCancel(t *testing.T) {
 
 func TestAgentLog(t *testing.T) {
 	handler, s := newTestServer(t)
-	agent := s.RegisterAgent(&models.AgentRegisterRequest{Name: "logger", OS: "linux", Arch: "amd64"})
-	job := s.CreateJob(&models.SubmitJobRequest{Name: "log-test", Command: "echo hi"})
+	agent := s.RegisterAgent(&models.AgentRegisterRequest{Name: "logger", OS: testOS, Arch: testArch})
+	job := s.CreateJob(&models.SubmitJobRequest{Name: "log-test", Command: testCommand})
 	s.ClaimJob(agent.ID)
 
 	batch := models.AgentLogBatch{
 		Lines: []models.LogLine{
-			{Timestamp: time.Now(), Stream: "stdout", Text: "hello"},
+			{Timestamp: time.Now(), Stream: testStream, Text: testLogText},
 		},
 	}
 	rec := doRequest(t, handler, "POST", "/api/agent/jobs/"+job.ID+"/log", batch)
@@ -402,14 +410,14 @@ func TestAgentLog(t *testing.T) {
 		t.Fatalf("expected 200, got %d", rec.Code)
 	}
 	logs := decodeJSON[[]models.LogLine](t, rec)
-	if len(logs) != 1 || logs[0].Text != "hello" {
-		t.Errorf("expected 1 log line %q, got %v", "hello", logs)
+	if len(logs) != 1 || logs[0].Text != testLogText {
+		t.Errorf("expected 1 log line %q, got %v", testLogText, logs)
 	}
 }
 
 func TestAgentResult(t *testing.T) {
 	handler, s := newTestServer(t)
-	agent := s.RegisterAgent(&models.AgentRegisterRequest{Name: "result-agent", OS: "linux", Arch: "amd64"})
+	agent := s.RegisterAgent(&models.AgentRegisterRequest{Name: "result-agent", OS: testOS, Arch: testArch})
 
 	// Success (exit 0) → 204 + succeeded.
 	job := s.CreateJob(&models.SubmitJobRequest{Name: "result-test", Command: "echo ok"})
@@ -473,12 +481,12 @@ func TestCORS(t *testing.T) {
 
 func TestStreamLogsCompletedJob(t *testing.T) {
 	handler, s := newTestServer(t)
-	agent := s.RegisterAgent(&models.AgentRegisterRequest{Name: "sse-agent", OS: "linux", Arch: "amd64"})
+	agent := s.RegisterAgent(&models.AgentRegisterRequest{Name: "sse-agent", OS: testOS, Arch: testArch})
 
-	job := s.CreateJob(&models.SubmitJobRequest{Name: "sse-test", Command: "echo hi"})
+	job := s.CreateJob(&models.SubmitJobRequest{Name: "sse-test", Command: testCommand})
 	s.ClaimJob(agent.ID)
 	s.AppendLogs(job.ID, []models.LogLine{
-		{Timestamp: time.Now(), Stream: "stdout", Text: "hello"},
+		{Timestamp: time.Now(), Stream: testStream, Text: testLogText},
 	})
 	if err := s.CompleteJob(job.ID, &models.AgentJobResult{ExitCode: 0}); err != nil {
 		t.Fatal(err)
@@ -494,7 +502,7 @@ func TestStreamLogsCompletedJob(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	resp, err := http.DefaultClient.Do(req) //nolint:gosec // test server URL is safe
+	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -506,8 +514,8 @@ func TestStreamLogsCompletedJob(t *testing.T) {
 	}
 
 	// First event should contain the log line.
-	if !strings.Contains(events[0].Data, "hello") {
-		t.Errorf("expected first event to contain %q, got %q", "hello", events[0].Data)
+	if !strings.Contains(events[0].Data, testLogText) {
+		t.Errorf("expected first event to contain %q, got %q", testLogText, events[0].Data)
 	}
 
 	// Last event should be a done event.
@@ -519,7 +527,7 @@ func TestStreamLogsCompletedJob(t *testing.T) {
 
 func TestStreamLogsLiveDelivery(t *testing.T) {
 	handler, s := newTestServer(t)
-	agent := s.RegisterAgent(&models.AgentRegisterRequest{Name: "sse-live", OS: "linux", Arch: "amd64"})
+	agent := s.RegisterAgent(&models.AgentRegisterRequest{Name: "sse-live", OS: testOS, Arch: testArch})
 
 	job := s.CreateJob(&models.SubmitJobRequest{Name: "live-test", Command: "echo live"})
 	s.ClaimJob(agent.ID) // Running, not completed — handler will subscribe.
@@ -534,7 +542,7 @@ func TestStreamLogsLiveDelivery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	resp, err := http.DefaultClient.Do(req) //nolint:gosec // test server URL is safe
+	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -543,7 +551,7 @@ func TestStreamLogsLiveDelivery(t *testing.T) {
 	// Wait for subscription to be established, then append.
 	time.Sleep(100 * time.Millisecond)
 	s.AppendLogs(job.ID, []models.LogLine{
-		{Timestamp: time.Now(), Stream: "stdout", Text: "live-line"},
+		{Timestamp: time.Now(), Stream: testStream, Text: "live-line"},
 	})
 
 	// Read one SSE data event.
@@ -567,7 +575,7 @@ func TestStreamLogsLiveDelivery(t *testing.T) {
 func TestClaimJobLongPollTimeout(t *testing.T) {
 	srv, s := newTestServerFast(t)
 	handler := srv.Handler()
-	agent := s.RegisterAgent(&models.AgentRegisterRequest{Name: "timeout-agent", OS: "linux", Arch: "amd64"})
+	agent := s.RegisterAgent(&models.AgentRegisterRequest{Name: "timeout-agent", OS: testOS, Arch: testArch})
 
 	// No jobs available — long-poll should time out and return 204.
 	rec := doRequest(t, handler, "GET", "/api/agent/next", nil, "X-Agent-ID", agent.ID)
@@ -579,11 +587,11 @@ func TestClaimJobLongPollTimeout(t *testing.T) {
 func TestClaimJobTickerClaim(t *testing.T) {
 	srv, s := newTestServerFast(t)
 	handler := srv.Handler()
-	agent := s.RegisterAgent(&models.AgentRegisterRequest{Name: "ticker-agent", OS: "linux", Arch: "amd64"})
+	agent := s.RegisterAgent(&models.AgentRegisterRequest{Name: "ticker-agent", OS: testOS, Arch: testArch})
 
 	// Start long-poll in a goroutine, then create a job after a short delay.
 	rec := httptest.NewRecorder()
-	req := httptest.NewRequest("GET", "/api/agent/next", nil)
+	req := httptest.NewRequestWithContext(t.Context(), "GET", "/api/agent/next", nil)
 	req.Header.Set("X-Agent-ID", agent.ID)
 
 	done := make(chan struct{})
@@ -614,7 +622,7 @@ func TestClaimJobTickerClaim(t *testing.T) {
 func TestStreamLogsKeepaliveAndDoneAfterTimeout(t *testing.T) {
 	srv, s := newTestServerFast(t)
 	handler := srv.Handler()
-	agent := s.RegisterAgent(&models.AgentRegisterRequest{Name: "keepalive-agent", OS: "linux", Arch: "amd64"})
+	agent := s.RegisterAgent(&models.AgentRegisterRequest{Name: "keepalive-agent", OS: testOS, Arch: testArch})
 
 	job := s.CreateJob(&models.SubmitJobRequest{Name: "keepalive-test", Command: "echo keep"})
 	s.ClaimJob(agent.ID) // Running — handler will subscribe.
@@ -629,7 +637,7 @@ func TestStreamLogsKeepaliveAndDoneAfterTimeout(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	resp, err := http.DefaultClient.Do(req) //nolint:gosec // test server URL is safe
+	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}

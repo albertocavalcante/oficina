@@ -12,6 +12,8 @@ import (
 	"github.com/albertocavalcante/oficina/internal/models"
 )
 
+const bashShell = "bash"
+
 func TestRunSuccess(t *testing.T) {
 	var lines []models.LogLine
 	result := Run(context.Background(), &models.Job{Command: "echo hello"}, func(l models.LogLine) {
@@ -118,7 +120,7 @@ func TestShellCommand(t *testing.T) {
 		wantFlag string
 	}{
 		{shell: "", wantCmd: "sh", wantFlag: "-c"},
-		{shell: "bash", wantCmd: "bash", wantFlag: "-c"},
+		{shell: bashShell, wantCmd: bashShell, wantFlag: "-c"},
 		{shell: "zsh", wantCmd: "zsh", wantFlag: "-c"},
 		{shell: "pwsh", wantCmd: "pwsh", wantFlag: "-Command"},
 		{shell: "powershell", wantCmd: "powershell", wantFlag: "-Command"},
@@ -147,7 +149,7 @@ func TestRunWithExplicitShell(t *testing.T) {
 	var lines []models.LogLine
 	result := Run(context.Background(), &models.Job{
 		Command: "echo from_bash",
-		Shell:   "bash",
+		Shell:   bashShell,
 	}, func(l models.LogLine) {
 		lines = append(lines, l)
 	})
