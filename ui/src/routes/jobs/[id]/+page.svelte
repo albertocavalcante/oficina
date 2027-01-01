@@ -20,9 +20,8 @@
 
 		async function load() {
 			job = await getJob(id);
-			logs = await getLogs(id);
-			requestAnimationFrame(scrollToBottom);
-
+			// The stream sends the history first, so load it separately only
+			// for a finished job, which is not streamed.
 			if (job.status === 'pending' || job.status === 'running') {
 				cleanup = streamLogs(
 					id,
@@ -34,6 +33,9 @@
 						job = await getJob(id);
 					}
 				);
+			} else {
+				logs = await getLogs(id);
+				requestAnimationFrame(scrollToBottom);
 			}
 		}
 
