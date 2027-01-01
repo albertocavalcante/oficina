@@ -130,6 +130,14 @@ curl -X POST http://localhost:8080/api/jobs \
   -d '{"name": "hello", "command": "echo hello world"}'
 ```
 
+A job with `labels` runs only on an agent that has all of them (`--labels`), and stays `pending` until one asks for work:
+
+```bash
+curl -X POST http://localhost:8080/api/jobs \
+  -H 'Content-Type: application/json' \
+  -d '{"name": "hello", "command": "echo hello", "labels": ["linux"]}'
+```
+
 ### View Logs
 
 Open a job in the dashboard for live streaming logs, or fetch via API:
@@ -252,7 +260,7 @@ helm install oficina ./chart \
 
 | Method | Path | Description |
 |--------|------|-------------|
-| `POST` | `/api/jobs` | Create job `{name, command, shell?}` |
+| `POST` | `/api/jobs` | Create job `{name, command, shell?, labels?}` |
 | `GET` | `/api/jobs` | List all jobs |
 | `GET` | `/api/jobs/{id}` | Get job details |
 | `POST` | `/api/jobs/{id}/cancel` | Cancel a pending job |
