@@ -2,6 +2,7 @@ package store
 
 import (
 	"testing"
+	"time"
 
 	"github.com/albertocavalcante/oficina/internal/models"
 )
@@ -56,5 +57,17 @@ func TestLabelsAreTrimmed(t *testing.T) {
 	job := s.CreateJob(&models.SubmitJobRequest{Command: "true", Labels: []string{"x64 ", " "}})
 	if got := s.ClaimJob(agent.ID); got == nil || got.ID != job.ID {
 		t.Fatal("padded labels did not match")
+	}
+}
+
+func TestWaitingJobDoesNotBlockTheQueue(t *testing.T) {
+	s, advance := newClockStore()
+	agent := s.RegisterAgent(&models.AgentRegisterRequest{Name: "a", Labels: []string{"linux"}})
+	s.CreateJob(&models.SubmitJobRequest{Command: "true", Labels: []string{"windows"}})
+	advance(time.Second)
+	later := s.CreateJob(&models.SubmitJobRequest{Command: "true"})
+
+	if got := s.ClaimJob(agent.ID); got == nil || got.ID != later.ID {
+		t.Fatalf("claimed %+v, want the later job", got)
 	}
 }
