@@ -130,7 +130,7 @@ curl -X POST http://localhost:8080/api/jobs \
   -d '{"name": "hello", "command": "echo hello world"}'
 ```
 
-A job with `labels` runs only on an agent that has all of them (`--labels`), and stays `pending` until one asks for work. Case matters, and the operating system is not a label unless given, so this job needs an agent started with `--labels linux`:
+A job with `labels` runs only on an agent that has all of them (`--labels`), and stays `pending` until one asks for work. A blank label is refused. Case matters, and the operating system is not a label unless given, so this job needs an agent started with `--labels linux`:
 
 ```bash
 curl -X POST http://localhost:8080/api/jobs \

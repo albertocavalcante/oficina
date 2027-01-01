@@ -8,6 +8,8 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/albertocavalcante/oficina/internal/models"
@@ -79,6 +81,12 @@ func (s *Server) handleCreateJob(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Command == "" {
 		httpError(w, "command is required", http.StatusBadRequest)
+		return
+	}
+	// A blank label is most likely an unset variable. Dropping it would let the
+	// job run on a machine it was not meant for.
+	if slices.ContainsFunc(req.Labels, isBlank) {
+		httpError(w, "labels must not be blank", http.StatusBadRequest)
 		return
 	}
 	if req.Name == "" {
@@ -299,6 +307,10 @@ func (s *Server) handleAgentResult(w http.ResponseWriter, r *http.Request) {
 }
 
 // --- Helpers ---
+
+func isBlank(s string) bool {
+	return strings.TrimSpace(s) == ""
+}
 
 func readJSON(body io.Reader, v any) error {
 	return json.NewDecoder(body).Decode(v)

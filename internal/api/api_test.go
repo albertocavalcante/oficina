@@ -689,3 +689,18 @@ func TestClaimByUnknownAgentIsNotFound(t *testing.T) {
 		t.Errorf("status = %d, want %d", rec.Code, http.StatusNotFound)
 	}
 }
+
+// A label from an unset variable must not let the job run anywhere.
+func TestBlankJobLabelIsRefused(t *testing.T) {
+	handler, s := newTestServer(t)
+	for _, labels := range [][]string{{""}, {"linux", "  "}} {
+		rec := doRequest(t, handler, http.MethodPost, "/api/jobs",
+			models.SubmitJobRequest{Command: testCommand, Labels: labels})
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("labels %q: status = %d, want %d", labels, rec.Code, http.StatusBadRequest)
+		}
+	}
+	if n := len(s.ListJobs()); n != 0 {
+		t.Errorf("jobs = %d, want 0", n)
+	}
+}
