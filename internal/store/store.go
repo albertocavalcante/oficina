@@ -214,6 +214,7 @@ func (s *Store) finishLocked(job *models.Job, status models.JobStatus, reason st
 		agent.Status = agentStatusOnline
 		agent.CurrentJob = ""
 	}
+	s.notify(job.ID)
 }
 
 // expireLocked marks silent agents offline and fails the jobs they were running.
@@ -245,8 +246,9 @@ func (s *Store) CancelJob(jobID string) error {
 	}
 
 	job.Status = models.JobStatusCancelled
-	now := time.Now()
+	now := s.now()
 	job.EndedAt = &now
+	s.notify(jobID)
 	return nil
 }
 
@@ -346,13 +348,6 @@ func (s *Store) notify(jobID string) {
 		default:
 		}
 	}
-}
-
-// GetLogs returns all log lines for a job.
-func (s *Store) GetLogs(jobID string) []models.LogLine {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return s.logs[jobID]
 }
 
 // LogsSince returns the job's log lines from index n on, and its status at the

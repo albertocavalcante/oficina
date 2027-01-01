@@ -406,7 +406,7 @@ func TestAppendAndGetLogs(t *testing.T) {
 	}
 	mustAppend(t, s, job.ID, lines)
 
-	got := s.GetLogs(job.ID)
+	got, _, _ := s.LogsSince(job.ID, 0)
 	if len(got) != 2 {
 		t.Fatalf("expected 2 lines, got %d", len(got))
 	}
@@ -414,9 +414,9 @@ func TestAppendAndGetLogs(t *testing.T) {
 		t.Errorf("unexpected log content: %+v", got)
 	}
 
-	// Empty job returns nil.
-	if got := s.GetLogs("nonexistent"); got != nil {
-		t.Errorf("expected nil for nonexistent job, got %v", got)
+	// An unknown job is not found.
+	if _, _, ok := s.LogsSince("nonexistent", 0); ok {
+		t.Error("expected nonexistent job to be unknown")
 	}
 }
 
