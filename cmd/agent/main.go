@@ -209,7 +209,8 @@ func (a *agentRunner) pollForJob(ctx context.Context) (*models.Job, error) {
 // sendHeartbeats tells the server that the agent is alive while it works and
 // is not polling. It runs until ctx is done.
 func (a *agentRunner) sendHeartbeats(ctx context.Context) {
-	ticker := time.NewTicker(cmp.Or(a.heartbeat, heartbeatInterval))
+	interval := cmp.Or(a.heartbeat, heartbeatInterval)
+	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
 		select {
@@ -218,18 +219,28 @@ func (a *agentRunner) sendHeartbeats(ctx context.Context) {
 		case <-ticker.C:
 		}
 
-		req, err := http.NewRequestWithContext(ctx, "POST", a.serverURL+"/api/agent/heartbeat", http.NoBody)
-		if err != nil {
-			return
-		}
-		req.Header.Set("X-Agent-ID", a.agentID)
-		resp, err := a.client.Do(req)
-		if err != nil {
+		if err := a.beat(ctx, interval); err != nil {
 			a.logger.Warn("heartbeat failed", "error", err)
-			continue
 		}
-		_ = resp.Body.Close()
 	}
+}
+
+// beat sends one heartbeat. It gives up after timeout, so that a stalled
+// request does not hold back the next one.
+func (a *agentRunner) beat(ctx context.Context, timeout time.Duration) error {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	req, err := http.NewRequestWithContext(ctx, "POST", a.serverURL+"/api/agent/heartbeat", http.NoBody)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("X-Agent-ID", a.agentID)
+	resp, err := a.client.Do(req)
+	if err != nil {
+		return err
+	}
+	return resp.Body.Close()
 }
 
 func (a *agentRunner) executeJob(ctx context.Context, job *models.Job) {

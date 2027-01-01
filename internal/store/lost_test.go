@@ -71,6 +71,21 @@ func TestSilentAgentLosesItsJob(t *testing.T) {
 	}
 }
 
+// The claim can come at the end of a long poll.
+func TestSilenceCountsFromTheClaim(t *testing.T) {
+	s, advance := newClockStore()
+	agent := mustRegisterAgent(t, s, "worker")
+	advance(agentOfflineThreshold / 2)
+	mustCreateJob(t, s, "sleep 99")
+	job := s.ClaimJob(agent.ID)
+
+	advance(agentOfflineThreshold/2 + time.Second)
+
+	if got, _ := s.GetJob(job.ID); got.Status != models.JobStatusRunning {
+		t.Errorf("status = %q, want running", got.Status)
+	}
+}
+
 func TestAgentAskingForWorkAbandonsItsJob(t *testing.T) {
 	s, _ := newClockStore()
 	agentID, jobID := runningJob(t, s)

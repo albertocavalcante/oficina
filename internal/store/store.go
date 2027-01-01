@@ -135,6 +135,9 @@ func (s *Store) ClaimJob(agentID string) *models.Job {
 
 	// Update agent status.
 	if agent != nil {
+		// The silence allowed for the job counts from the claim, not from the
+		// poll that may have started long before it.
+		agent.LastSeen = now
 		agent.Status = agentStatusBusy
 		agent.CurrentJob = oldest.ID
 	}
@@ -143,7 +146,9 @@ func (s *Store) ClaimJob(agentID string) *models.Job {
 }
 
 // CompleteJob records the result an agent reports for a job it is running.
-// A finished job never changes, so a late or repeated report is refused.
+// A finished job never changes, so a late or repeated report is refused. It
+// does not expire agents first: a report shows that its agent is alive, so it
+// counts unless someone has already been told that the job was lost.
 func (s *Store) CompleteJob(jobID, agentID string, result *models.AgentJobResult) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -224,6 +229,7 @@ func (s *Store) expireLocked() {
 func (s *Store) CancelJob(jobID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.expireLocked()
 
 	job, ok := s.jobs[jobID]
 	if !ok {
