@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/albertocavalcante/oficina/internal/models"
 )
@@ -214,5 +215,54 @@ func TestRunWithEnvOverride(t *testing.T) {
 	}
 	if len(lines) == 0 || lines[0].Text != "/tmp/override" {
 		t.Errorf("expected %q, got %v", "/tmp/override", lines)
+	}
+}
+
+func TestRunLongLine(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	var lines []models.LogLine
+	result := Run(ctx, &models.Job{
+		Command: `head -c 300000 /dev/zero | tr '\0' x; echo; seq 1 20000; echo ok`,
+	}, func(l models.LogLine) {
+		lines = append(lines, l)
+	})
+
+	if result.ExitCode != 0 || result.Error != "" {
+		t.Fatalf("expected success, got %d (%s)", result.ExitCode, result.Error)
+	}
+	if len(lines) != 20002 {
+		t.Fatalf("expected 20002 lines, got %d", len(lines))
+	}
+	if lines[0].Text != strings.Repeat("x", 300000) {
+		t.Errorf("long line arrived with %d bytes", len(lines[0].Text))
+	}
+	if lines[20001].Text != "ok" {
+		t.Errorf("last line = %q", lines[20001].Text)
+	}
+}
+
+func TestRunSplitsOversizedLine(t *testing.T) {
+	// A line over the cap arrives in pieces, without cutting a character.
+	want := strings.Repeat("é", maxLineBytes)
+	var lines []models.LogLine
+	if err := readLines(strings.NewReader("x"+want+"\r\ntail"), func(text string) {
+		lines = append(lines, models.LogLine{Text: text})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var joined strings.Builder
+	for i, l := range lines[:len(lines)-1] {
+		if len(l.Text) > maxLineBytes || !utf8.ValidString(l.Text) {
+			t.Errorf("piece %d: %d bytes, valid=%v", i, len(l.Text), utf8.ValidString(l.Text))
+		}
+		joined.WriteString(l.Text)
+	}
+	if joined.String() != "x"+want {
+		t.Errorf("pieces do not add up to the line: %d bytes", joined.Len())
+	}
+	if lines[len(lines)-1].Text != "tail" {
+		t.Errorf("last = %q", lines[len(lines)-1].Text)
 	}
 }

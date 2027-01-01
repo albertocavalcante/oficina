@@ -23,6 +23,7 @@ const (
 	httpTimeout           = 30 * time.Second
 	logFlushInterval      = 500 * time.Millisecond
 	logBatchSize          = 50
+	logBatchBytes         = 1 << 20 // long lines must not add up to a huge upload
 	pollRetryDelay        = 5 * time.Second
 	longPollClientTimeout = 35 * time.Second
 	logChannelSize        = 256
@@ -175,6 +176,7 @@ func (a *agentRunner) pollForJob(ctx context.Context) (*models.Job, error) {
 func (a *agentRunner) executeJob(ctx context.Context, job *models.Job) {
 	// Buffer log lines and flush periodically.
 	var logBuf []models.LogLine
+	logBytes := 0
 	flushTicker := time.NewTicker(logFlushInterval)
 	defer flushTicker.Stop()
 
@@ -195,7 +197,14 @@ func (a *agentRunner) executeJob(ctx context.Context, job *models.Job) {
 			return
 		}
 		a.sendLogs(ctx, job.ID, logBuf)
-		logBuf = logBuf[:0]
+		logBuf, logBytes = logBuf[:0], 0
+	}
+	add := func(line models.LogLine) {
+		logBuf = append(logBuf, line)
+		logBytes += len(line.Text)
+		if len(logBuf) >= logBatchSize || logBytes >= logBatchBytes {
+			flush()
+		}
 	}
 
 	var result executor.Result
@@ -203,10 +212,7 @@ func (a *agentRunner) executeJob(ctx context.Context, job *models.Job) {
 	for running {
 		select {
 		case line := <-logCh:
-			logBuf = append(logBuf, line)
-			if len(logBuf) >= logBatchSize {
-				flush()
-			}
+			add(line)
 		case <-flushTicker.C:
 			flush()
 		case result = <-doneCh:
@@ -217,7 +223,7 @@ func (a *agentRunner) executeJob(ctx context.Context, job *models.Job) {
 	// Drain remaining log lines.
 	close(logCh)
 	for line := range logCh {
-		logBuf = append(logBuf, line)
+		add(line)
 	}
 	flush()
 
