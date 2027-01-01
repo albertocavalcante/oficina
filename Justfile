@@ -95,9 +95,9 @@ install-server-service: (build-server "linux" if arch() == "aarch64" { "arm64" }
 install-agent-service server name="oficina-agent" labels="":
     powershell -ExecutionPolicy Bypass -File scripts\install.ps1 -Server {{server}} -Name {{name}} {{ if labels != "" { "-Labels " + labels } else { "" } }} -Service nssm
 
-# Install server as a Windows service via NSSM, from a fresh build
+# Install server as a Windows service via NSSM, from a fresh build (install.ps1 picks amd64)
 [windows]
-install-server-service: (build-server "windows" if arch() == "aarch64" { "arm64" } else { "amd64" })
+install-server-service: (build-server "windows" "amd64")
     powershell -ExecutionPolicy Bypass -File scripts\install.ps1 -Component server -Service nssm
 
 # Uninstall agent service (macOS)
