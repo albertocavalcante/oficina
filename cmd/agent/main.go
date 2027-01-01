@@ -29,8 +29,11 @@ const (
 	longPollClientTimeout = 35 * time.Second
 	logChannelSize        = 256
 
-	// reportTimeout bounds each upload, which also runs while the agent stops.
-	reportTimeout    = 10 * time.Second
+	// Once the agent is stopping, its uploads get these much longer. Together
+	// they stay under the 10 seconds a container runtime waits before SIGKILL.
+	logStopGrace     = 4 * time.Second
+	resultStopGrace  = 8 * time.Second
+	attemptStopGrace = 3 * time.Second
 	resultAttempts   = 4
 	resultRetryDelay = time.Second
 	errAgentStopped  = "agent stopped"
@@ -58,6 +61,8 @@ func main() {
 
 			ctx, stop := notifyShutdown(context.Background())
 			defer stop()
+			// A second signal ends the agent at once.
+			context.AfterFunc(ctx, stop)
 
 			agent := &agentRunner{
 				serverURL:  serverURL,
@@ -195,6 +200,13 @@ func (a *agentRunner) pollForJob(ctx context.Context) (*models.Job, error) {
 }
 
 func (a *agentRunner) executeJob(ctx context.Context, job *models.Job) {
+	// Uploads outlive a stopping agent. Each grace counts from the stop, and is
+	// shared by all the uploads of its kind.
+	logCtx, cancelLogs := cancelAfterStop(context.WithoutCancel(ctx), ctx, logStopGrace)
+	defer cancelLogs()
+	resultCtx, cancelResult := cancelAfterStop(context.WithoutCancel(ctx), ctx, resultStopGrace)
+	defer cancelResult()
+
 	// Buffer log lines and flush periodically.
 	var logBuf []models.LogLine
 	logBytes := 0
@@ -217,7 +229,7 @@ func (a *agentRunner) executeJob(ctx context.Context, job *models.Job) {
 		if len(logBuf) == 0 {
 			return
 		}
-		a.sendLogs(ctx, job.ID, logBuf)
+		a.sendLogs(logCtx, job.ID, logBuf)
 		logBuf, logBytes = logBuf[:0], 0
 	}
 	add := func(line models.LogLine) {
@@ -238,6 +250,10 @@ func (a *agentRunner) executeJob(ctx context.Context, job *models.Job) {
 			flush()
 		case result = <-doneCh:
 			running = false
+			// Say why a command that was killed with the agent failed.
+			if ctx.Err() != nil && result.ExitCode != 0 && result.Error == "" {
+				result.Error = errAgentStopped
+			}
 		}
 	}
 
@@ -248,22 +264,29 @@ func (a *agentRunner) executeJob(ctx context.Context, job *models.Job) {
 	}
 	flush()
 
-	// Say why a command that was killed with the agent failed.
-	if ctx.Err() != nil && result.ExitCode != 0 {
-		result.Error = errAgentStopped
-	}
-
 	// Report result.
-	a.sendResult(ctx, job.ID, &result)
+	a.sendResult(resultCtx, ctx, job.ID, &result)
 	a.logger.Info("job finished", "id", job.ID, "exit_code", result.ExitCode)
 }
 
-// sendLogs and sendResult ignore the cancellation of ctx, so that a stopping
-// agent still reports the job it was running.
-func (a *agentRunner) sendLogs(ctx context.Context, jobID string, lines []models.LogLine) {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), reportTimeout)
-	defer cancel()
+// cancelAfterStop returns a child of parent that is also cancelled grace after
+// stopping is done.
+func cancelAfterStop(parent, stopping context.Context, grace time.Duration) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(parent)
+	unregister := context.AfterFunc(stopping, func() {
+		select {
+		case <-ctx.Done():
+		case <-time.After(grace):
+			cancel()
+		}
+	})
+	return ctx, func() {
+		unregister()
+		cancel()
+	}
+}
 
+func (a *agentRunner) sendLogs(ctx context.Context, jobID string, lines []models.LogLine) {
 	body, _ := json.Marshal(models.AgentLogBatch{Lines: lines})
 	if _, err := a.report(ctx, jobID, "log", body); err != nil {
 		a.logger.Error("failed to send logs", "error", err)
@@ -271,11 +294,9 @@ func (a *agentRunner) sendLogs(ctx context.Context, jobID string, lines []models
 }
 
 // sendResult retries network and server errors: a lost result would leave
-// the job running.
-func (a *agentRunner) sendResult(ctx context.Context, jobID string, result *executor.Result) {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), reportTimeout)
-	defer cancel()
-
+// the job running. ctx bounds the whole upload; stopping says that the agent
+// is shutting down, which shortens each attempt.
+func (a *agentRunner) sendResult(ctx, stopping context.Context, jobID string, result *executor.Result) {
 	body, _ := json.Marshal(models.AgentJobResult{
 		ExitCode: result.ExitCode,
 		Error:    result.Error,
@@ -283,8 +304,12 @@ func (a *agentRunner) sendResult(ctx context.Context, jobID string, result *exec
 
 	var err error
 	for attempt := 1; attempt <= resultAttempts; attempt++ {
+		// A stalled attempt must leave time for another one.
+		attemptCtx, cancelAttempt := cancelAfterStop(ctx, stopping, attemptStopGrace)
 		var retry bool
-		if retry, err = a.report(ctx, jobID, "result", body); !retry {
+		retry, err = a.report(attemptCtx, jobID, "result", body)
+		cancelAttempt()
+		if !retry || ctx.Err() != nil {
 			break
 		}
 		if attempt < resultAttempts {
