@@ -83,44 +83,28 @@ func Run(ctx context.Context, job *models.Job, onLine func(models.LogLine)) Resu
 func readLines(r io.Reader, emit func(string)) error {
 	br := bufio.NewReader(r)
 	var line []byte
-	split := false // the current line has already been emitted in part
 	for {
 		chunk, err := br.ReadSlice('\n')
 		line = append(line, chunk...)
-		complete := err == nil
 
+		// Leave room for the line ending, which is not part of the text.
 		for len(line) > maxLineBytes+len("\r\n") {
-			n := maxLineBytes
-			for n > maxLineBytes-utf8.UTFMax && !utf8.RuneStart(line[n]) {
-				n--
-			}
-			emit(string(line[:n]))
-			line = append(line[:0], line[n:]...)
-			split = true
+			line = emitPiece(line, emit)
 		}
-
 		if errors.Is(err, bufio.ErrBufferFull) {
 			continue
 		}
 
-		text := line
-		if complete {
-			text = bytes.TrimSuffix(text[:len(text)-1], []byte("\r"))
-		}
+		complete := err == nil
+		text := bytes.TrimSuffix(bytes.TrimSuffix(line, []byte("\n")), []byte("\r"))
 		if len(text) > maxLineBytes {
-			n := maxLineBytes
-			for n > maxLineBytes-utf8.UTFMax && !utf8.RuneStart(text[n]) {
-				n--
-			}
-			emit(string(text[:n]))
-			text = text[n:]
-			split = true
+			text = emitPiece(text, emit)
 		}
-		// An empty line is output too, but an empty rest of a split line is not.
-		if len(text) > 0 || (complete && !split) {
+		// An empty line is output; the nothing after the last line is not.
+		if complete || len(text) > 0 {
 			emit(string(text))
 		}
-		line, split = line[:0], false
+		line = line[:0]
 
 		if errors.Is(err, io.EOF) {
 			return nil
@@ -129,6 +113,17 @@ func readLines(r io.Reader, emit func(string)) error {
 			return err
 		}
 	}
+}
+
+// emitPiece emits the start of an oversized line, without cutting a character,
+// and returns the rest.
+func emitPiece(line []byte, emit func(string)) []byte {
+	n := maxLineBytes
+	for n > maxLineBytes-utf8.UTFMax && !utf8.RuneStart(line[n]) {
+		n--
+	}
+	emit(string(line[:n]))
+	return append(line[:0], line[n:]...)
 }
 
 func shellCommand(shell string) (executable, flag string) {
