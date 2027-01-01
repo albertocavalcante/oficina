@@ -265,10 +265,12 @@ helm install oficina ./chart \
 |--------|------|-------------|
 | `POST` | `/api/agents/register` | Register `{name, os, arch, labels?}` |
 | `GET` | `/api/agents` | List registered agents |
-| `POST` | `/api/agent/heartbeat` | Heartbeat (`X-Agent-ID` header) |
+| `POST` | `/api/agent/heartbeat` | Heartbeat (`X-Agent-ID` header), also needed during a job |
 | `GET` | `/api/agent/next` | Long-poll for next job (30s timeout) |
-| `POST` | `/api/agent/jobs/{id}/log` | Upload log batch |
-| `POST` | `/api/agent/jobs/{id}/result` | Report job result `{exitCode, error?}` |
+| `POST` | `/api/agent/jobs/{id}/log` | Upload log batch (`X-Agent-ID` header) |
+| `POST` | `/api/agent/jobs/{id}/result` | Report job result `{exitCode, error?}` (`X-Agent-ID` header) |
+
+A running job fails with `agent lost` when its agent is silent for 60 seconds, or asks for new work without reporting it. Logs and results are accepted only from the agent running the job.
 
 ### Health
 

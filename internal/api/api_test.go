@@ -106,6 +106,21 @@ func parseSSEEvents(t *testing.T, body io.Reader) []sseEvent {
 	return events
 }
 
+// mustAppend adds log lines as the agent running the job, claiming it first if
+// it is still pending.
+func mustAppend(t *testing.T, s *store.Store, jobID string, lines []models.LogLine) {
+	t.Helper()
+	job, _ := s.GetJob(jobID)
+	agentID := job.AgentID
+	if job.Status == models.JobStatusPending {
+		agentID = s.RegisterAgent(&models.AgentRegisterRequest{Name: "logger", OS: testOS, Arch: testArch}).ID
+		s.ClaimJob(agentID)
+	}
+	if err := s.AppendLogs(jobID, agentID, lines); err != nil {
+		t.Fatalf("append logs: %v", err)
+	}
+}
+
 // --- Health ---
 
 func TestHealthz(t *testing.T) {
@@ -252,7 +267,7 @@ func TestGetLogs(t *testing.T) {
 	}
 
 	// With logs → returns them.
-	s.AppendLogs(job.ID, []models.LogLine{
+	mustAppend(t, s, job.ID, []models.LogLine{
 		{Timestamp: time.Now(), Stream: testStream, Text: testLogText},
 	})
 	rec = doRequest(t, handler, "GET", "/api/jobs/"+job.ID+"/logs", nil)
@@ -399,7 +414,7 @@ func TestAgentLog(t *testing.T) {
 			{Timestamp: time.Now(), Stream: testStream, Text: testLogText},
 		},
 	}
-	rec := doRequest(t, handler, "POST", "/api/agent/jobs/"+job.ID+"/log", batch)
+	rec := doRequest(t, handler, "POST", "/api/agent/jobs/"+job.ID+"/log", batch, "X-Agent-ID", agent.ID)
 	if rec.Code != http.StatusNoContent {
 		t.Fatalf("expected 204, got %d: %s", rec.Code, rec.Body.String())
 	}
@@ -422,7 +437,7 @@ func TestAgentResult(t *testing.T) {
 	// Success (exit 0) → 204 + succeeded.
 	job := s.CreateJob(&models.SubmitJobRequest{Name: "result-test", Command: "echo ok"})
 	s.ClaimJob(agent.ID)
-	rec := doRequest(t, handler, "POST", "/api/agent/jobs/"+job.ID+"/result", models.AgentJobResult{ExitCode: 0})
+	rec := doRequest(t, handler, "POST", "/api/agent/jobs/"+job.ID+"/result", models.AgentJobResult{ExitCode: 0}, "X-Agent-ID", agent.ID)
 	if rec.Code != http.StatusNoContent {
 		t.Fatalf("expected 204, got %d: %s", rec.Code, rec.Body.String())
 	}
@@ -434,7 +449,7 @@ func TestAgentResult(t *testing.T) {
 	// Failure (exit 1) → 204 + failed.
 	job2 := s.CreateJob(&models.SubmitJobRequest{Name: "fail-test", Command: "exit 1"})
 	s.ClaimJob(agent.ID)
-	rec = doRequest(t, handler, "POST", "/api/agent/jobs/"+job2.ID+"/result", models.AgentJobResult{ExitCode: 1})
+	rec = doRequest(t, handler, "POST", "/api/agent/jobs/"+job2.ID+"/result", models.AgentJobResult{ExitCode: 1}, "X-Agent-ID", agent.ID)
 	if rec.Code != http.StatusNoContent {
 		t.Fatalf("expected 204, got %d", rec.Code)
 	}
@@ -485,10 +500,10 @@ func TestStreamLogsCompletedJob(t *testing.T) {
 
 	job := s.CreateJob(&models.SubmitJobRequest{Name: "sse-test", Command: testCommand})
 	s.ClaimJob(agent.ID)
-	s.AppendLogs(job.ID, []models.LogLine{
+	mustAppend(t, s, job.ID, []models.LogLine{
 		{Timestamp: time.Now(), Stream: testStream, Text: testLogText},
 	})
-	if err := s.CompleteJob(job.ID, &models.AgentJobResult{ExitCode: 0}); err != nil {
+	if err := s.CompleteJob(job.ID, agent.ID, &models.AgentJobResult{ExitCode: 0}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -550,7 +565,7 @@ func TestStreamLogsLiveDelivery(t *testing.T) {
 
 	// Wait for subscription to be established, then append.
 	time.Sleep(100 * time.Millisecond)
-	s.AppendLogs(job.ID, []models.LogLine{
+	mustAppend(t, s, job.ID, []models.LogLine{
 		{Timestamp: time.Now(), Stream: testStream, Text: "live-line"},
 	})
 
@@ -645,7 +660,7 @@ func TestStreamLogsKeepaliveAndDoneAfterTimeout(t *testing.T) {
 
 	// Wait for the keepalive timeout (100ms) to fire, then complete the job.
 	time.Sleep(150 * time.Millisecond)
-	if err := s.CompleteJob(job.ID, &models.AgentJobResult{ExitCode: 0}); err != nil {
+	if err := s.CompleteJob(job.ID, agent.ID, &models.AgentJobResult{ExitCode: 0}); err != nil {
 		t.Fatal(err)
 	}
 

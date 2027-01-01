@@ -29,6 +29,7 @@ type fakeServer struct {
 	stalls   int    // result uploads that are never answered
 	stallLog bool   // no log upload is ever answered
 	onLines  func() // called when log lines arrive
+	beats    int
 }
 
 func (f *fakeServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -40,6 +41,8 @@ func (f *fakeServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer f.mu.Unlock()
 
 	switch r.URL.Path {
+	case "/api/agent/heartbeat":
+		f.beats++
 	case "/api/agent/jobs/j1/log":
 		var batch models.AgentLogBatch
 		_ = json.NewDecoder(r.Body).Decode(&batch)
@@ -93,6 +96,7 @@ func newTestRunner(t *testing.T, f *fakeServer) *agentRunner {
 		logger:     slog.New(slog.NewTextHandler(io.Discard, nil)),
 		client:     srv.Client(),
 		retryDelay: time.Millisecond,
+		heartbeat:  10 * time.Millisecond,
 	}
 }
 
@@ -113,6 +117,19 @@ func TestStoppedAgentReportsTheJob(t *testing.T) {
 	}
 	if len(f.lines) != 1 || f.lines[0].Text != "started" {
 		t.Errorf("lines = %v", f.lines)
+	}
+}
+
+func TestHeartbeatsDuringJob(t *testing.T) {
+	f := &fakeServer{}
+	a := newTestRunner(t, f)
+
+	a.executeJob(context.Background(), &models.Job{ID: "j1", Command: "sleep 0.3"})
+
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.beats == 0 {
+		t.Error("no heartbeat while the job ran")
 	}
 }
 

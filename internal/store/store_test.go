@@ -14,8 +14,6 @@ const (
 	testStream = "stdout"
 )
 
-const agentStatusBusy = "busy"
-
 // --- Helpers ---
 
 func mustCreateJob(t *testing.T, s *Store, command string) *models.Job {
@@ -41,6 +39,22 @@ func mustRegisterAgent(t *testing.T, s *Store, name string) *models.Agent {
 		t.Fatal("RegisterAgent returned nil")
 	}
 	return agent
+}
+
+// mustAppend claims the job for a new agent, if needed, and appends the lines.
+func mustAppend(t *testing.T, s *Store, jobID string, lines []models.LogLine) {
+	t.Helper()
+	job, _ := s.GetJob(jobID)
+	agentID := job.AgentID
+	if job.Status == models.JobStatusPending {
+		agentID = mustRegisterAgent(t, s, "logger-"+jobID).ID
+		if claimed := s.ClaimJob(agentID); claimed == nil || claimed.ID != jobID {
+			t.Fatalf("claim for logs got %v", claimed)
+		}
+	}
+	if err := s.AppendLogs(jobID, agentID, lines); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // --- Job Tests ---
@@ -141,6 +155,14 @@ func TestClaimJob(t *testing.T) {
 		}
 	}
 
+	// One job at a time.
+	if got := s.ClaimJob(agent.ID); got != nil {
+		t.Error("expected nil while the agent is busy")
+	}
+	if err := s.CompleteJob(claimed.ID, agent.ID, &models.AgentJobResult{}); err != nil {
+		t.Fatal(err)
+	}
+
 	// Claim second job.
 	claimed2 := s.ClaimJob(agent.ID)
 	if claimed2 == nil {
@@ -148,6 +170,9 @@ func TestClaimJob(t *testing.T) {
 	}
 
 	// No more pending jobs.
+	if err := s.CompleteJob(claimed2.ID, agent.ID, &models.AgentJobResult{}); err != nil {
+		t.Fatal(err)
+	}
 	if got := s.ClaimJob(agent.ID); got != nil {
 		t.Error("expected nil when all jobs claimed")
 	}
@@ -161,7 +186,7 @@ func TestCompleteJob(t *testing.T) {
 	job := mustCreateJob(t, s, "echo ok")
 	s.ClaimJob(agent.ID)
 
-	if err := s.CompleteJob(job.ID, &models.AgentJobResult{ExitCode: 0}); err != nil {
+	if err := s.CompleteJob(job.ID, agent.ID, &models.AgentJobResult{ExitCode: 0}); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	got, _ := s.GetJob(job.ID)
@@ -187,7 +212,7 @@ func TestCompleteJob(t *testing.T) {
 	job2 := mustCreateJob(t, s, "exit 1")
 	s.ClaimJob(agent.ID)
 
-	if err := s.CompleteJob(job2.ID, &models.AgentJobResult{ExitCode: 1}); err != nil {
+	if err := s.CompleteJob(job2.ID, agent.ID, &models.AgentJobResult{ExitCode: 1}); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	got2, _ := s.GetJob(job2.ID)
@@ -199,7 +224,7 @@ func TestCompleteJob(t *testing.T) {
 	job3 := mustCreateJob(t, s, "some cmd")
 	s.ClaimJob(agent.ID)
 
-	if err := s.CompleteJob(job3.ID, &models.AgentJobResult{ExitCode: 0, Error: "timeout"}); err != nil {
+	if err := s.CompleteJob(job3.ID, agent.ID, &models.AgentJobResult{ExitCode: 0, Error: "timeout"}); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	got3, _ := s.GetJob(job3.ID)
@@ -208,7 +233,7 @@ func TestCompleteJob(t *testing.T) {
 	}
 
 	// Not found.
-	if err := s.CompleteJob("nonexistent", &models.AgentJobResult{ExitCode: 0}); err == nil {
+	if err := s.CompleteJob("nonexistent", agent.ID, &models.AgentJobResult{ExitCode: 0}); err == nil {
 		t.Error("expected error for nonexistent job")
 	}
 }
@@ -238,7 +263,7 @@ func TestCancelJob(t *testing.T) {
 	}
 
 	// Cancel completed → error.
-	if err := s.CompleteJob(job2.ID, &models.AgentJobResult{ExitCode: 0}); err != nil {
+	if err := s.CompleteJob(job2.ID, agent.ID, &models.AgentJobResult{ExitCode: 0}); err != nil {
 		t.Fatalf("unexpected error completing job: %v", err)
 	}
 	if err := s.CancelJob(job2.ID); err == nil {
@@ -352,7 +377,10 @@ func TestListAgents(t *testing.T) {
 		t.Errorf("expected offline, got %q", agents[0].Status)
 	}
 
-	// Busy agents NOT marked offline even with old LastSeen.
+	// A busy agent that went silent is offline too.
+	if err := s.Heartbeat(agent.ID); err != nil {
+		t.Fatal(err)
+	}
 	mustCreateJob(t, s, "busy work")
 	s.ClaimJob(agent.ID)
 
@@ -361,8 +389,8 @@ func TestListAgents(t *testing.T) {
 	s.mu.Unlock()
 
 	agents = s.ListAgents()
-	if agents[0].Status != agentStatusBusy {
-		t.Errorf("expected busy (not offline), got %q", agents[0].Status)
+	if agents[0].Status != agentStatusOffline || agents[0].CurrentJob != "" {
+		t.Errorf("expected offline without a job, got %q %q", agents[0].Status, agents[0].CurrentJob)
 	}
 }
 
@@ -376,7 +404,7 @@ func TestAppendAndGetLogs(t *testing.T) {
 		{Timestamp: time.Now(), Stream: testStream, Text: "line 1"},
 		{Timestamp: time.Now(), Stream: "stderr", Text: "line 2"},
 	}
-	s.AppendLogs(job.ID, lines)
+	mustAppend(t, s, job.ID, lines)
 
 	got := s.GetLogs(job.ID)
 	if len(got) != 2 {
@@ -399,7 +427,7 @@ func TestSubscribeLogs(t *testing.T) {
 	ch := s.SubscribeLogs(job.ID)
 
 	line := models.LogLine{Timestamp: time.Now(), Stream: testStream, Text: "hello"}
-	s.AppendLogs(job.ID, []models.LogLine{line})
+	mustAppend(t, s, job.ID, []models.LogLine{line})
 
 	select {
 	case got := <-ch:
@@ -426,7 +454,7 @@ func TestSubscribeLogsFanOut(t *testing.T) {
 	ch2 := s.SubscribeLogs(job.ID)
 
 	line := models.LogLine{Timestamp: time.Now(), Stream: testStream, Text: "broadcast"}
-	s.AppendLogs(job.ID, []models.LogLine{line})
+	mustAppend(t, s, job.ID, []models.LogLine{line})
 
 	for i, ch := range []chan models.LogLine{ch1, ch2} {
 		select {
@@ -459,7 +487,7 @@ func TestSubscribeLogsSlowSubscriber(t *testing.T) {
 			Text:      fmt.Sprintf("line-%d", i),
 		})
 	}
-	s.AppendLogs(job.ID, lines)
+	mustAppend(t, s, job.ID, lines)
 
 	// Drain: only buffer-size lines should have been delivered.
 	var received int
@@ -487,9 +515,10 @@ func TestConcurrency(t *testing.T) {
 			defer wg.Done()
 			job := s.CreateJob(&models.SubmitJobRequest{Name: "test", Command: "echo concurrent"})
 			if claimed := s.ClaimJob(agent.ID); claimed != nil {
-				_ = s.CompleteJob(claimed.ID, &models.AgentJobResult{ExitCode: 0})
+				_ = s.CompleteJob(claimed.ID, agent.ID, &models.AgentJobResult{ExitCode: 0})
 			}
-			s.AppendLogs(job.ID, []models.LogLine{
+			// Refused unless this goroutine's job is the one running.
+			_ = s.AppendLogs(job.ID, agent.ID, []models.LogLine{
 				{Timestamp: time.Now(), Stream: testStream, Text: "line"},
 			})
 			s.ListJobs()

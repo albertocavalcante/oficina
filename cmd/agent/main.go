@@ -3,6 +3,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -28,6 +29,10 @@ const (
 	pollRetryDelay        = 5 * time.Second
 	longPollClientTimeout = 35 * time.Second
 	logChannelSize        = 256
+
+	// heartbeatInterval must stay well below the server's offline threshold:
+	// a running job fails when its agent is silent for longer than that.
+	heartbeatInterval = 15 * time.Second
 
 	// Once the agent is stopping, its uploads get these much longer. Together
 	// they stay under the 10 seconds a container runtime waits before SIGKILL.
@@ -72,6 +77,7 @@ func main() {
 				client:     &http.Client{Timeout: httpTimeout},
 				pollClient: &http.Client{Timeout: longPollClientTimeout},
 				retryDelay: resultRetryDelay,
+				heartbeat:  heartbeatInterval,
 			}
 
 			return agent.run(ctx)
@@ -102,6 +108,7 @@ type agentRunner struct {
 	client     *http.Client // short requests (register, logs, result)
 	pollClient *http.Client // long-poll with extended timeout
 	retryDelay time.Duration
+	heartbeat  time.Duration // interval between heartbeats during a job
 }
 
 func (a *agentRunner) run(ctx context.Context) error {
@@ -199,7 +206,49 @@ func (a *agentRunner) pollForJob(ctx context.Context) (*models.Job, error) {
 	return &job, nil
 }
 
+// sendHeartbeats tells the server that the agent is alive while it works and
+// is not polling. It runs until ctx is done.
+func (a *agentRunner) sendHeartbeats(ctx context.Context) {
+	interval := cmp.Or(a.heartbeat, heartbeatInterval)
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+
+		if err := a.beat(ctx, interval); err != nil {
+			a.logger.Warn("heartbeat failed", "error", err)
+		}
+	}
+}
+
+// beat sends one heartbeat. It gives up after timeout, so that a stalled
+// request does not hold back the next one.
+func (a *agentRunner) beat(ctx context.Context, timeout time.Duration) error {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	req, err := http.NewRequestWithContext(ctx, "POST", a.serverURL+"/api/agent/heartbeat", http.NoBody)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("X-Agent-ID", a.agentID)
+	resp, err := a.client.Do(req)
+	if err != nil {
+		return err
+	}
+	return resp.Body.Close()
+}
+
 func (a *agentRunner) executeJob(ctx context.Context, job *models.Job) {
+	// Heartbeats continue while the agent stops, until the job is reported.
+	beatCtx, stopBeats := context.WithCancel(context.WithoutCancel(ctx))
+	defer stopBeats()
+	go a.sendHeartbeats(beatCtx)
+
 	// Uploads outlive a stopping agent. Each grace counts from the stop, and is
 	// shared by all the uploads of its kind.
 	logCtx, cancelLogs := cancelAfterStop(context.WithoutCancel(ctx), ctx, logStopGrace)
