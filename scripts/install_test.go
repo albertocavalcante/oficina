@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -131,8 +132,9 @@ func TestUpgradeWhileRunning(t *testing.T) {
 }
 
 func TestServiceRunsTheNewBinary(t *testing.T) {
-	if os.Geteuid() == 0 {
-		t.Skip("as root the script would write to the real /etc/systemd/system")
+	const writable = 2 // W_OK
+	if syscall.Access("/etc/systemd/system", writable) == nil {
+		t.Skip("the script would write to the real /etc/systemd/system")
 	}
 	tests := []struct {
 		system string

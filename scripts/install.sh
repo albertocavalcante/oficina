@@ -202,7 +202,8 @@ EOF
 
     # Reload, so that a service that is already running picks up the new binary.
     launchctl unload "$PLIST_PATH" 2>/dev/null || true
-    launchctl load "$PLIST_PATH" 2>/dev/null || true
+    # The old process is gone by now, so a failure to load must not pass.
+    launchctl load "$PLIST_PATH"
     echo "Installed launchd service: ${PLIST_PATH}"
     echo "Logs: /tmp/oficina-${COMPONENT}.log"
     echo ""
