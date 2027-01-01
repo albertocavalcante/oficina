@@ -33,17 +33,31 @@ REPO_DIR="$(cd "${SCRIPT_DIR}/.." 2>/dev/null && pwd || echo "")"
 # ── Parse args ────────────────────────────────────────────
 while [[ $# -gt 0 ]]; do
     case "$1" in
-        --server)       SERVER_URL="$2"; shift 2 ;;
-        --name)         AGENT_NAME="$2"; shift 2 ;;
-        --labels)       AGENT_LABELS="$2"; shift 2 ;;
-        --install-dir)  INSTALL_DIR="$2"; shift 2 ;;
-        --component)    COMPONENT="$2"; shift 2 ;;
-        --service)      INSTALL_SERVICE=true; shift ;;
-        -h|--help)
+        --server)
+            SERVER_URL="$2"; shift 2
+            ;;
+        --name)
+            AGENT_NAME="$2"; shift 2
+            ;;
+        --labels)
+            AGENT_LABELS="$2"; shift 2
+            ;;
+        --install-dir)
+            INSTALL_DIR="$2"; shift 2
+            ;;
+        --component)
+            COMPONENT="$2"; shift 2
+            ;;
+        --service)
+            INSTALL_SERVICE=true; shift
+            ;;
+        -h | --help)
             sed -n '3,13p' "$0" | sed 's/^# \?//'
             exit 0
             ;;
-        *) echo "Unknown option: $1"; exit 1 ;;
+        *)
+            echo "Unknown option: $1"; exit 1
+            ;;
     esac
 done
 
@@ -62,10 +76,12 @@ fi
 OS="$(uname -s | tr '[:upper:]' '[:lower:]')"
 ARCH="$(uname -m)"
 case "$ARCH" in
-    x86_64)  ARCH="amd64" ;;
+    x86_64) ARCH="amd64" ;;
     aarch64) ARCH="arm64" ;;
-    arm64)   ARCH="arm64" ;;
-    *)       echo "Unsupported architecture: ${ARCH}"; exit 1 ;;
+    arm64) ARCH="arm64" ;;
+    *)
+        echo "Unsupported architecture: ${ARCH}"; exit 1
+        ;;
 esac
 
 BINARY_NAME="oficina-${COMPONENT}-${OS}-${ARCH}"
@@ -109,13 +125,22 @@ fi
 
 # ── Install binary ────────────────────────────────────────
 echo "Installing to ${INSTALL_DIR}/${TARGET_NAME}"
-if [[ -w "$INSTALL_DIR" ]]; then
-    cp "$BINARY" "${INSTALL_DIR}/${TARGET_NAME}"
-    chmod +x "${INSTALL_DIR}/${TARGET_NAME}"
-else
-    sudo cp "$BINARY" "${INSTALL_DIR}/${TARGET_NAME}"
-    sudo chmod +x "${INSTALL_DIR}/${TARGET_NAME}"
-fi
+as_owner() {
+    if [[ -w "$INSTALL_DIR" ]]; then
+        "$@"
+    else
+        sudo "$@"
+    fi
+}
+
+# A running binary cannot be written to, so put the new one beside it and rename
+# it into place.
+STAGED="$(as_owner mktemp "${INSTALL_DIR}/.${TARGET_NAME}.XXXXXX")"
+trap 'as_owner rm -f "$STAGED"' EXIT
+as_owner cp "$BINARY" "$STAGED"
+as_owner chmod 755 "$STAGED"
+as_owner mv -f "$STAGED" "${INSTALL_DIR}/${TARGET_NAME}"
+trap - EXIT
 
 echo "Installed: ${INSTALL_DIR}/${TARGET_NAME}"
 
@@ -142,7 +167,7 @@ if [[ "$OS" == "darwin" ]]; then
         <string>--name</string>
         <string>${AGENT_NAME}</string>
 XMLEOF
-)
+        )
         if [[ -n "$AGENT_LABELS" ]]; then
             PROGRAM_ARGS="${PROGRAM_ARGS}
         <string>--labels</string>
@@ -152,7 +177,7 @@ XMLEOF
         PROGRAM_ARGS="        <string>${INSTALL_DIR}/${TARGET_NAME}</string>"
     fi
 
-    cat > "$PLIST_PATH" <<EOF
+    cat >"$PLIST_PATH" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -175,6 +200,8 @@ ${PROGRAM_ARGS}
 </plist>
 EOF
 
+    # Reload, so that a service that is already running picks up the new binary.
+    launchctl unload "$PLIST_PATH" 2>/dev/null || true
     launchctl load "$PLIST_PATH" 2>/dev/null || true
     echo "Installed launchd service: ${PLIST_PATH}"
     echo "Logs: /tmp/oficina-${COMPONENT}.log"
@@ -212,19 +239,21 @@ ReadWritePaths=/tmp
 [Install]
 WantedBy=multi-user.target"
 
-    if [[ -w "$(dirname "$UNIT_PATH")" ]]; then
-        echo "$UNIT_CONTENT" > "$UNIT_PATH"
-        systemctl daemon-reload
-        systemctl enable --now "oficina-${COMPONENT}"
-    else
-        echo "$UNIT_CONTENT" | sudo tee "$UNIT_PATH" >/dev/null
-        sudo systemctl daemon-reload
-        sudo systemctl enable --now "oficina-${COMPONENT}"
-    fi
-
     # Restore SELinux context if applicable.
     if command -v restorecon &>/dev/null; then
         sudo restorecon -v "${INSTALL_DIR}/${TARGET_NAME}" 2>/dev/null || true
+    fi
+
+    if [[ -w "$(dirname "$UNIT_PATH")" ]]; then
+        echo "$UNIT_CONTENT" >"$UNIT_PATH"
+        systemctl daemon-reload
+        systemctl enable "oficina-${COMPONENT}"
+        systemctl restart "oficina-${COMPONENT}"
+    else
+        echo "$UNIT_CONTENT" | sudo tee "$UNIT_PATH" >/dev/null
+        sudo systemctl daemon-reload
+        sudo systemctl enable "oficina-${COMPONENT}"
+        sudo systemctl restart "oficina-${COMPONENT}"
     fi
 
     echo "Installed systemd service: ${UNIT_PATH}"
