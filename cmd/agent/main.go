@@ -5,6 +5,8 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -74,6 +76,7 @@ func main() {
 			agent := &agentRunner{
 				serverURL:  serverURL,
 				name:       name,
+				instanceID: newInstanceID(),
 				labels:     labels,
 				logger:     logger,
 				client:     &http.Client{Timeout: httpTimeout},
@@ -107,6 +110,7 @@ var errUnknownAgent = errors.New("the server does not know this agent")
 type agentRunner struct {
 	serverURL  string
 	name       string
+	instanceID string     // tells this process apart from others with its name
 	idMu       sync.Mutex // guards agentID, which a heartbeat can change
 	agentID    string
 	labels     []string
@@ -185,12 +189,19 @@ func (a *agentRunner) id() string {
 	return a.agentID
 }
 
+func newInstanceID() string {
+	var buf [16]byte
+	_, _ = rand.Read(buf[:])
+	return hex.EncodeToString(buf[:])
+}
+
 func (a *agentRunner) register(ctx context.Context) (*models.Agent, error) {
 	req := models.AgentRegisterRequest{
-		Name:   a.name,
-		OS:     runtime.GOOS,
-		Arch:   runtime.GOARCH,
-		Labels: a.labels,
+		Name:       a.name,
+		InstanceID: a.instanceID,
+		OS:         runtime.GOOS,
+		Arch:       runtime.GOARCH,
+		Labels:     a.labels,
 	}
 
 	body, _ := json.Marshal(req)
