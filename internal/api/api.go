@@ -112,7 +112,11 @@ func (s *Server) handleCancelJob(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleGetLogs(w http.ResponseWriter, r *http.Request) {
-	logs := s.store.GetLogs(r.PathValue("id"))
+	logs, _, ok := s.store.LogsSince(r.PathValue("id"), 0)
+	if !ok {
+		httpError(w, "job not found", http.StatusNotFound)
+		return
+	}
 	if logs == nil {
 		logs = []models.LogLine{}
 	}
@@ -122,6 +126,11 @@ func (s *Server) handleGetLogs(w http.ResponseWriter, r *http.Request) {
 // handleStreamLogs serves an SSE stream of log lines for a job.
 func (s *Server) handleStreamLogs(w http.ResponseWriter, r *http.Request) {
 	jobID := r.PathValue("id")
+
+	if _, ok := s.store.GetJob(jobID); !ok {
+		httpError(w, "job not found", http.StatusNotFound)
+		return
+	}
 
 	flusher, ok := w.(http.Flusher)
 	if !ok {

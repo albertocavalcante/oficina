@@ -37,6 +37,11 @@ func runningJob(t *testing.T, s *Store) (agentID, jobID string) {
 	return agent.ID, job.ID
 }
 
+func logCount(s *Store, jobID string) int {
+	lines, _, _ := s.LogsSince(jobID, 0)
+	return len(lines)
+}
+
 func TestSilentAgentLosesItsJob(t *testing.T) {
 	s, advance := newClockStore()
 	agentID, jobID := runningJob(t, s)
@@ -66,7 +71,7 @@ func TestSilentAgentLosesItsJob(t *testing.T) {
 	if err := s.AppendLogs(jobID, agentID, []models.LogLine{{Text: "late"}}); !errors.Is(err, ErrConflict) {
 		t.Errorf("late logs: err = %v, want conflict", err)
 	}
-	if got, _ := s.GetJob(jobID); got.Status != models.JobStatusFailed || len(s.GetLogs(jobID)) != 0 {
+	if got, _ := s.GetJob(jobID); got.Status != models.JobStatusFailed || logCount(s, jobID) != 0 {
 		t.Errorf("finished job changed: %+v", got)
 	}
 }
