@@ -15,7 +15,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/albertocavalcante/oficina/internal/executor"
 	"github.com/albertocavalcante/oficina/internal/models"
 )
 
@@ -29,6 +28,7 @@ type fakeServer struct {
 	stalls   int    // result uploads that are never answered
 	stallLog bool   // no log upload is ever answered
 	onLines  func() // called when log lines arrive
+	logFails []int  // statuses to answer log uploads with, in order
 	beats    int
 }
 
@@ -44,6 +44,12 @@ func (f *fakeServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/api/agent/heartbeat":
 		f.beats++
 	case "/api/agent/jobs/j1/log":
+		if len(f.logFails) > 0 {
+			status := f.logFails[0]
+			f.logFails = f.logFails[1:]
+			w.WriteHeader(status)
+			return
+		}
 		var batch models.AgentLogBatch
 		_ = json.NewDecoder(r.Body).Decode(&batch)
 		f.lines = append(f.lines, batch.Lines...)
@@ -142,7 +148,7 @@ func TestResultUploadRetries(t *testing.T) {
 	}{
 		{"server error then success", []int{502, 503}, 3, 1},
 		{"refused is not retried", []int{409}, 1, 0},
-		{"gives up", []int{500, 500, 500, 500, 500, 500}, resultAttempts, 0},
+		{"gives up", []int{500, 500, 500, 500, 500, 500}, uploadAttempts, 0},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -176,7 +182,7 @@ func TestStalledResultUploadIsRetried(t *testing.T) {
 				a.client.Timeout = 200 * time.Millisecond
 			}
 
-			a.sendResult(context.Background(), ctx, "j1", &executor.Result{})
+			a.sendResult(context.Background(), ctx, "j1", models.AgentJobResult{})
 
 			if f.attempts != 2 || len(f.results) != 1 {
 				t.Errorf("attempts = %d, results = %d", f.attempts, len(f.results))

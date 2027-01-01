@@ -52,7 +52,7 @@ func mustAppend(t *testing.T, s *Store, jobID string, lines []models.LogLine) {
 			t.Fatalf("claim for logs got %v", claimed)
 		}
 	}
-	if err := s.AppendLogs(jobID, agentID, lines); err != nil {
+	if err := s.AppendLogs(jobID, agentID, 0, lines); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -467,7 +467,7 @@ func TestUnsubscribeDuringAppend(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			for range 100 {
-				_ = s.AppendLogs(job.ID, running.AgentID, []models.LogLine{{Text: "x"}})
+				_ = s.AppendLogs(job.ID, running.AgentID, 0, []models.LogLine{{Text: "x"}})
 			}
 		}()
 	}
@@ -490,7 +490,7 @@ func TestConcurrency(t *testing.T) {
 				_ = s.CompleteJob(claimed.ID, agent.ID, &models.AgentJobResult{ExitCode: 0})
 			}
 			// Refused unless this goroutine's job is the one running.
-			_ = s.AppendLogs(job.ID, agent.ID, []models.LogLine{
+			_ = s.AppendLogs(job.ID, agent.ID, 0, []models.LogLine{
 				{Timestamp: time.Now(), Stream: testStream, Text: "line"},
 			})
 			s.ListJobs()

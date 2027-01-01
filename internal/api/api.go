@@ -273,7 +273,7 @@ func (s *Server) handleAgentLog(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := s.store.AppendLogs(jobID, r.Header.Get("X-Agent-ID"), batch.Lines); err != nil {
+	if err := s.store.AppendLogs(jobID, r.Header.Get("X-Agent-ID"), batch.Seq, batch.Lines); err != nil {
 		storeError(w, err)
 		return
 	}

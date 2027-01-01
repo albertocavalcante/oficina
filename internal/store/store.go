@@ -41,6 +41,7 @@ type Store struct {
 	jobs   map[string]*models.Job
 	agents map[string]*models.Agent
 	logs   map[string][]models.LogLine // job ID -> log lines
+	logSeq map[string]int              // last numbered batch stored, by job
 
 	// SSE subscribers for log streaming, keyed by job ID.
 	logSubs   map[string][]chan struct{}
@@ -55,6 +56,7 @@ func New() *Store {
 		jobs:    make(map[string]*models.Job),
 		agents:  make(map[string]*models.Agent),
 		logs:    make(map[string][]models.LogLine),
+		logSeq:  make(map[string]int),
 		logSubs: make(map[string][]chan struct{}),
 		now:     time.Now,
 	}
@@ -168,6 +170,14 @@ func (s *Store) CompleteJob(jobID, agentID string, result *models.AgentJobResult
 	}
 	exitCode := result.ExitCode
 	job.ExitCode = &exitCode
+	// The job keeps the command's outcome; its log says that it has gaps.
+	if result.LostLogLines > 0 {
+		s.logs[jobID] = append(s.logs[jobID], models.LogLine{
+			Timestamp: s.now(),
+			Stream:    "stderr",
+			Text:      fmt.Sprintf("oficina: %d log lines may be missing, their upload failed", result.LostLogLines),
+		})
+	}
 	s.finishLocked(job, status, result.Error)
 	return nil
 }
@@ -323,12 +333,20 @@ func (s *Store) ListAgents() []*models.Agent {
 // --- Logs ---
 
 // AppendLogs adds log lines from the agent running a job and notifies SSE
-// subscribers.
-func (s *Store) AppendLogs(jobID, agentID string, lines []models.LogLine) error {
+// subscribers. A numbered batch that is already stored is accepted and ignored,
+// so that the agent can retry an upload whose answer it never got.
+func (s *Store) AppendLogs(jobID, agentID string, seq int, lines []models.LogLine) error {
 	s.mu.Lock()
 	if _, err := s.runningJobLocked(jobID, agentID); err != nil {
 		s.mu.Unlock()
 		return err
+	}
+	if seq > 0 {
+		if seq <= s.logSeq[jobID] {
+			s.mu.Unlock()
+			return nil
+		}
+		s.logSeq[jobID] = seq
 	}
 	s.logs[jobID] = append(s.logs[jobID], lines...)
 	s.mu.Unlock()

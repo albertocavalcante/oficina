@@ -43,7 +43,7 @@ const (
 	logStopGrace     = 4 * time.Second
 	resultStopGrace  = 8 * time.Second
 	attemptStopGrace = 3 * time.Second
-	resultAttempts   = 4
+	uploadAttempts   = 4
 	resultRetryDelay = time.Second
 	errAgentStopped  = "agent stopped"
 )
@@ -338,6 +338,10 @@ func (a *agentRunner) executeJob(ctx context.Context, job *models.Job) {
 	// Buffer log lines and flush periodically.
 	var logBuf []models.LogLine
 	logBytes := 0
+	batches, lost := 0, 0
+	// While the uploads fail, each later batch is tried only once: retrying them
+	// all would hold back the command, whose output waits behind the uploads.
+	logAttempts := uploadAttempts
 	flushTicker := time.NewTicker(logFlushInterval)
 	defer flushTicker.Stop()
 
@@ -357,7 +361,15 @@ func (a *agentRunner) executeJob(ctx context.Context, job *models.Job) {
 		if len(logBuf) == 0 {
 			return
 		}
-		a.sendLogs(logCtx, job.ID, logBuf)
+		batches++
+		batch := models.AgentLogBatch{Seq: batches, Lines: logBuf}
+		err := a.sendLogs(logCtx, ctx, job.ID, batch, logAttempts)
+		logAttempts = uploadAttempts
+		if err != nil {
+			logAttempts = 1
+			a.logger.Error("failed to send logs", "job_id", job.ID, "lines", len(logBuf), "error", err)
+			lost += len(logBuf)
+		}
 		logBuf, logBytes = logBuf[:0], 0
 	}
 	add := func(line models.LogLine) {
@@ -393,7 +405,11 @@ func (a *agentRunner) executeJob(ctx context.Context, job *models.Job) {
 	flush()
 
 	// Report result.
-	a.sendResult(resultCtx, ctx, job.ID, &result)
+	a.sendResult(resultCtx, ctx, job.ID, models.AgentJobResult{
+		ExitCode:     result.ExitCode,
+		Error:        result.Error,
+		LostLogLines: lost,
+	})
 	a.logger.Info("job finished", "id", job.ID, "exit_code", result.ExitCode)
 }
 
@@ -414,42 +430,45 @@ func cancelAfterStop(parent, stopping context.Context, grace time.Duration) (con
 	}
 }
 
-func (a *agentRunner) sendLogs(ctx context.Context, jobID string, lines []models.LogLine) {
-	body, _ := json.Marshal(models.AgentLogBatch{Lines: lines})
-	if _, err := a.report(ctx, jobID, "log", body); err != nil {
-		a.logger.Error("failed to send logs", "error", err)
+func (a *agentRunner) sendLogs(
+	ctx, stopping context.Context, jobID string, batch models.AgentLogBatch, attempts int,
+) error {
+	body, _ := json.Marshal(batch)
+	return a.deliver(ctx, stopping, jobID, "log", body, attempts)
+}
+
+// sendResult matters most: a lost result would leave the job running.
+func (a *agentRunner) sendResult(ctx, stopping context.Context, jobID string, result models.AgentJobResult) {
+	body, _ := json.Marshal(result)
+	if err := a.deliver(ctx, stopping, jobID, "result", body, uploadAttempts); err != nil {
+		a.logger.Error("failed to send result", "job_id", jobID, "error", err)
 	}
 }
 
-// sendResult retries network and server errors: a lost result would leave
-// the job running. ctx bounds the whole upload; stopping says that the agent
-// is shutting down, which shortens each attempt.
-func (a *agentRunner) sendResult(ctx, stopping context.Context, jobID string, result *executor.Result) {
-	body, _ := json.Marshal(models.AgentJobResult{
-		ExitCode: result.ExitCode,
-		Error:    result.Error,
-	})
-
+// deliver reports part of a job's outcome, retrying network and server errors.
+// ctx bounds the whole upload; stopping says that the agent is shutting down,
+// which shortens each attempt.
+func (a *agentRunner) deliver(
+	ctx, stopping context.Context, jobID, what string, body []byte, attempts int,
+) error {
 	var err error
-	for attempt := 1; attempt <= resultAttempts; attempt++ {
+	for attempt := 1; attempt <= attempts; attempt++ {
 		// A stalled attempt must leave time for another one.
 		attemptCtx, cancelAttempt := cancelAfterStop(ctx, stopping, attemptStopGrace)
 		var retry bool
-		retry, err = a.report(attemptCtx, jobID, "result", body)
+		retry, err = a.report(attemptCtx, jobID, what, body)
 		cancelAttempt()
 		if !retry || ctx.Err() != nil {
 			break
 		}
-		if attempt < resultAttempts {
+		if attempt < attempts {
 			select {
 			case <-ctx.Done():
 			case <-time.After(a.retryDelay):
 			}
 		}
 	}
-	if err != nil {
-		a.logger.Error("failed to send result", "job_id", jobID, "error", err)
-	}
+	return err
 }
 
 // report posts part of a job's outcome. retry is true when another attempt
