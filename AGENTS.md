@@ -76,8 +76,8 @@ ui/
 ### Agent Protocol
 - `POST /api/agents/register` — Register agent `{name, os, arch, labels?}`
 - `GET /api/agents` — List agents
-- `POST /api/agent/heartbeat` — Agent heartbeat (header: `X-Agent-ID`)
-- `GET /api/agent/next` — Long-poll for next job (header: `X-Agent-ID`, 30s timeout)
+- `POST /api/agent/heartbeat` — Agent heartbeat (header: `X-Agent-ID`) (404: register again)
+- `GET /api/agent/next` — Long-poll for next job (header: `X-Agent-ID`, 30s timeout) (404: register again)
 - `POST /api/agent/jobs/{id}/log` — Upload log batch `{lines: [{ts, stream, text}]}`
 - `POST /api/agent/jobs/{id}/result` — Report completion `{exitCode, error?}`
 
