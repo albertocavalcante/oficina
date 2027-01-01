@@ -21,6 +21,7 @@ type Job struct {
 	Command   string            `json:"command"`
 	Shell     string            `json:"shell,omitempty"`
 	Env       map[string]string `json:"env,omitempty"`
+	Labels    []string          `json:"labels,omitempty"` // an agent needs all of them
 	Status    JobStatus         `json:"status"`
 	AgentID   string            `json:"agentId,omitempty"`
 	ExitCode  *int              `json:"exitCode,omitempty"`

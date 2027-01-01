@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -73,6 +74,7 @@ func (s *Store) CreateJob(req *models.SubmitJobRequest) *models.Job {
 		Command:   req.Command,
 		Shell:     req.Shell,
 		Env:       req.Env,
+		Labels:    trimLabels(req.Labels),
 		Status:    models.JobStatusPending,
 		CreatedAt: s.now(),
 	}
@@ -107,8 +109,8 @@ func (s *Store) ListJobs() []*models.Job {
 	return result
 }
 
-// ClaimJob assigns the oldest pending job to an agent. Returns nil if no jobs
-// are available or the agent already runs one.
+// ClaimJob assigns to an agent the oldest pending job whose labels it all has.
+// Returns nil if there is none or the agent already runs a job.
 func (s *Store) ClaimJob(agentID string) *models.Job {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -122,7 +124,7 @@ func (s *Store) ClaimJob(agentID string) *models.Job {
 
 	var oldest *models.Job
 	for _, j := range s.jobs {
-		if j.Status != models.JobStatusPending {
+		if j.Status != models.JobStatusPending || !hasAll(agent.Labels, j.Labels) {
 			continue
 		}
 		if oldest == nil || j.CreatedAt.Before(oldest.CreatedAt) {
@@ -278,7 +280,7 @@ func (s *Store) RegisterAgent(req *models.AgentRegisterRequest) *models.Agent {
 	}
 	agent.OS = req.OS
 	agent.Arch = req.Arch
-	agent.Labels = req.Labels
+	agent.Labels = trimLabels(req.Labels)
 	agent.LastSeen = s.now()
 	agent.Status = agentStatusOnline
 	if agent.CurrentJob != "" {
@@ -377,6 +379,23 @@ func (s *Store) UnsubscribeLogs(jobID string, ch chan models.LogLine) {
 			return
 		}
 	}
+}
+
+// trimLabels drops surrounding spaces and empty labels. Case matters.
+func trimLabels(labels []string) []string {
+	var clean []string
+	for _, label := range labels {
+		if label = strings.TrimSpace(label); label != "" {
+			clean = append(clean, label)
+		}
+	}
+	return clean
+}
+
+func hasAll(have, want []string) bool {
+	return !slices.ContainsFunc(want, func(label string) bool {
+		return !slices.Contains(have, label)
+	})
 }
 
 // snapshot returns a shallow copy. The store replaces the maps, slices and

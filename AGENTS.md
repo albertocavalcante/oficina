@@ -66,7 +66,7 @@ ui/
 ## API
 
 ### Job Management
-- `POST /api/jobs` — Create job `{name, command, shell?}`
+- `POST /api/jobs` — Create job `{name, command, shell?, labels?}`
 - `GET /api/jobs` — List all jobs
 - `GET /api/jobs/{id}` — Get job by ID
 - `POST /api/jobs/{id}/cancel` — Cancel pending job
