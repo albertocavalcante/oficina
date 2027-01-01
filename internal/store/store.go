@@ -74,7 +74,7 @@ func (s *Store) CreateJob(req *models.SubmitJobRequest) *models.Job {
 		Shell:     req.Shell,
 		Env:       req.Env,
 		Status:    models.JobStatusPending,
-		CreatedAt: time.Now(),
+		CreatedAt: s.now(),
 	}
 	s.jobs[job.ID] = job
 	return snapshot(job)
