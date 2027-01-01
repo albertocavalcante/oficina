@@ -263,7 +263,7 @@ helm install oficina ./chart \
 
 | Method | Path | Description |
 |--------|------|-------------|
-| `POST` | `/api/agents/register` | Register `{name, os, arch, labels?}` |
+| `POST` | `/api/agents/register` | Register `{name, os, arch, labels?, instanceId?}` |
 | `GET` | `/api/agents` | List registered agents |
 | `POST` | `/api/agent/heartbeat` | Heartbeat (`X-Agent-ID` header), also needed during a job (404: register again) |
 | `GET` | `/api/agent/next` | Long-poll for next job (30s timeout) (404: register again) |

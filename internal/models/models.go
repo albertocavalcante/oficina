@@ -40,6 +40,7 @@ type Agent struct {
 	Status     string    `json:"status"` // "online", "offline", "busy"
 	LastSeen   time.Time `json:"lastSeen"`
 	CurrentJob string    `json:"currentJob,omitempty"`
+	InstanceID string    `json:"-"` // of the process that registered
 }
 
 // LogLine represents a single line of job output.
@@ -64,6 +65,9 @@ type AgentRegisterRequest struct {
 	OS     string   `json:"os"`
 	Arch   string   `json:"arch"`
 	Labels []string `json:"labels,omitempty"`
+	// InstanceID is chosen by each agent process, so that two processes with
+	// one name stay two agents.
+	InstanceID string `json:"instanceId,omitempty"`
 }
 
 // AgentJobResult is sent by the agent when a job finishes.

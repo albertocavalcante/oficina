@@ -114,8 +114,9 @@ func (s *Store) ClaimJob(agentID string) *models.Job {
 	defer s.mu.Unlock()
 	s.expireLocked()
 
-	agent := s.agents[agentID]
-	if agent != nil && agent.CurrentJob != "" {
+	// An agent without a record gets nothing: no silence would ever fail its job.
+	agent, ok := s.agents[agentID]
+	if !ok || agent.CurrentJob != "" {
 		return nil
 	}
 
@@ -138,14 +139,11 @@ func (s *Store) ClaimJob(agentID string) *models.Job {
 	oldest.AgentID = agentID
 	oldest.StartedAt = &now
 
-	// Update agent status.
-	if agent != nil {
-		// The silence allowed for the job counts from the claim, not from the
-		// poll that may have started long before it.
-		agent.LastSeen = now
-		agent.Status = agentStatusBusy
-		agent.CurrentJob = oldest.ID
-	}
+	// The silence allowed for the job counts from the claim, not from the poll
+	// that may have started long before it.
+	agent.LastSeen = now
+	agent.Status = agentStatusBusy
+	agent.CurrentJob = oldest.ID
 
 	return snapshot(oldest)
 }
@@ -253,34 +251,39 @@ func (s *Store) CancelJob(jobID string) error {
 
 // --- Agents ---
 
-// RegisterAgent adds or updates an agent.
+// RegisterAgent adds an agent, or updates the record of the process that is
+// registering again. An ID belongs to one process: a new one takes over the
+// name of an offline agent, but not its ID.
 func (s *Store) RegisterAgent(req *models.AgentRegisterRequest) *models.Agent {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.expireLocked()
 
-	// Check if agent with same name exists.
-	for _, a := range s.agents {
+	var agent *models.Agent
+	for id, a := range s.agents {
 		if a.Name != req.Name {
 			continue
 		}
-		a.OS = req.OS
-		a.Arch = req.Arch
-		a.Labels = req.Labels
-		a.Status = agentStatusOnline
-		a.LastSeen = s.now()
-		return snapshot(a)
+		// Agents that send no instance ID are told apart by name only.
+		if a.InstanceID == req.InstanceID {
+			agent = a
+		} else if a.Status == agentStatusOffline {
+			delete(s.agents, id)
+		}
 	}
 
-	agent := &models.Agent{
-		ID:       newID(),
-		Name:     req.Name,
-		OS:       req.OS,
-		Arch:     req.Arch,
-		Labels:   req.Labels,
-		Status:   agentStatusOnline,
-		LastSeen: s.now(),
+	if agent == nil {
+		agent = &models.Agent{ID: newID(), Name: req.Name, InstanceID: req.InstanceID}
+		s.agents[agent.ID] = agent
 	}
-	s.agents[agent.ID] = agent
+	agent.OS = req.OS
+	agent.Arch = req.Arch
+	agent.Labels = req.Labels
+	agent.LastSeen = s.now()
+	agent.Status = agentStatusOnline
+	if agent.CurrentJob != "" {
+		agent.Status = agentStatusBusy
+	}
 	return snapshot(agent)
 }
 

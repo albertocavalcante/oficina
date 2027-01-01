@@ -74,7 +74,7 @@ ui/
 - `GET /api/jobs/{id}/stream` — SSE stream of log lines + `done` event
 
 ### Agent Protocol
-- `POST /api/agents/register` — Register agent `{name, os, arch, labels?}`
+- `POST /api/agents/register` — Register agent `{name, os, arch, labels?, instanceId?}`
 - `GET /api/agents` — List agents
 - `POST /api/agent/heartbeat` — Agent heartbeat (header: `X-Agent-ID`) (404: register again)
 - `GET /api/agent/next` — Long-poll for next job (header: `X-Agent-ID`, 30s timeout) (404: register again)
