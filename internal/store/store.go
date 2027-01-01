@@ -17,7 +17,6 @@ import (
 const (
 	agentOfflineThreshold = 60 * time.Second
 	agentStatusOnline     = "online"
-	logSubscriberBuffer   = 64
 )
 
 var (
@@ -44,7 +43,7 @@ type Store struct {
 	logs   map[string][]models.LogLine // job ID -> log lines
 
 	// SSE subscribers for log streaming, keyed by job ID.
-	logSubs   map[string][]chan models.LogLine
+	logSubs   map[string][]chan struct{}
 	logSubsMu sync.RWMutex
 
 	now func() time.Time
@@ -56,7 +55,7 @@ func New() *Store {
 		jobs:    make(map[string]*models.Job),
 		agents:  make(map[string]*models.Agent),
 		logs:    make(map[string][]models.LogLine),
-		logSubs: make(map[string][]chan models.LogLine),
+		logSubs: make(map[string][]chan struct{}),
 		now:     time.Now,
 	}
 }
@@ -332,21 +331,21 @@ func (s *Store) AppendLogs(jobID, agentID string, lines []models.LogLine) error 
 	s.logs[jobID] = append(s.logs[jobID], lines...)
 	s.mu.Unlock()
 
-	// Notify subscribers.
-	s.logSubsMu.RLock()
-	subs := s.logSubs[jobID]
-	s.logSubsMu.RUnlock()
+	s.notify(jobID)
+	return nil
+}
 
-	for _, ch := range subs {
-		for _, line := range lines {
-			select {
-			case ch <- line:
-			default:
-				// Drop if subscriber is slow.
-			}
+// notify wakes the job's subscribers. A subscriber that has not yet read its
+// last wake-up needs no second one.
+func (s *Store) notify(jobID string) {
+	s.logSubsMu.RLock()
+	defer s.logSubsMu.RUnlock()
+	for _, ch := range s.logSubs[jobID] {
+		select {
+		case ch <- struct{}{}:
+		default:
 		}
 	}
-	return nil
 }
 
 // GetLogs returns all log lines for a job.
@@ -356,10 +355,25 @@ func (s *Store) GetLogs(jobID string) []models.LogLine {
 	return s.logs[jobID]
 }
 
-// SubscribeLogs returns a channel that receives new log lines for a job.
-// Call UnsubscribeLogs when done.
-func (s *Store) SubscribeLogs(jobID string) chan models.LogLine {
-	ch := make(chan models.LogLine, logSubscriberBuffer)
+// LogsSince returns the job's log lines from index n on, and its status at the
+// same moment. ok is false for an unknown job.
+func (s *Store) LogsSince(jobID string, n int) (lines []models.LogLine, status models.JobStatus, ok bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.expireLocked()
+
+	job, ok := s.jobs[jobID]
+	if !ok {
+		return nil, "", false
+	}
+	all := s.logs[jobID]
+	return all[min(n, len(all)):], job.Status, true
+}
+
+// SubscribeLogs returns a channel that signals that the job has news to read
+// with LogsSince. Call UnsubscribeLogs when done.
+func (s *Store) SubscribeLogs(jobID string) chan struct{} {
+	ch := make(chan struct{}, 1)
 	s.logSubsMu.Lock()
 	s.logSubs[jobID] = append(s.logSubs[jobID], ch)
 	s.logSubsMu.Unlock()
@@ -367,17 +381,15 @@ func (s *Store) SubscribeLogs(jobID string) chan models.LogLine {
 }
 
 // UnsubscribeLogs removes a log subscriber.
-func (s *Store) UnsubscribeLogs(jobID string, ch chan models.LogLine) {
+func (s *Store) UnsubscribeLogs(jobID string, ch chan struct{}) {
 	s.logSubsMu.Lock()
 	defer s.logSubsMu.Unlock()
 
-	subs := s.logSubs[jobID]
-	for i, sub := range subs {
-		if sub == ch {
-			s.logSubs[jobID] = append(subs[:i], subs[i+1:]...)
-			close(ch)
-			return
-		}
+	s.logSubs[jobID] = slices.DeleteFunc(s.logSubs[jobID], func(sub chan struct{}) bool {
+		return sub == ch
+	})
+	if len(s.logSubs[jobID]) == 0 {
+		delete(s.logSubs, jobID)
 	}
 }
 
