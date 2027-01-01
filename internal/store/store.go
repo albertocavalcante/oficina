@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -73,7 +74,7 @@ func (s *Store) CreateJob(req *models.SubmitJobRequest) *models.Job {
 		Command:   req.Command,
 		Shell:     req.Shell,
 		Env:       req.Env,
-		Labels:    req.Labels,
+		Labels:    trimLabels(req.Labels),
 		Status:    models.JobStatusPending,
 		CreatedAt: s.now(),
 	}
@@ -121,14 +122,9 @@ func (s *Store) ClaimJob(agentID string) *models.Job {
 		return nil
 	}
 
-	var labels []string
-	if agent != nil {
-		labels = agent.Labels
-	}
-
 	var oldest *models.Job
 	for _, j := range s.jobs {
-		if j.Status != models.JobStatusPending || !hasAll(labels, j.Labels) {
+		if j.Status != models.JobStatusPending || !hasAll(agent.Labels, j.Labels) {
 			continue
 		}
 		if oldest == nil || j.CreatedAt.Before(oldest.CreatedAt) {
@@ -284,7 +280,7 @@ func (s *Store) RegisterAgent(req *models.AgentRegisterRequest) *models.Agent {
 	}
 	agent.OS = req.OS
 	agent.Arch = req.Arch
-	agent.Labels = req.Labels
+	agent.Labels = trimLabels(req.Labels)
 	agent.LastSeen = s.now()
 	agent.Status = agentStatusOnline
 	if agent.CurrentJob != "" {
@@ -383,6 +379,17 @@ func (s *Store) UnsubscribeLogs(jobID string, ch chan models.LogLine) {
 			return
 		}
 	}
+}
+
+// trimLabels drops surrounding spaces and empty labels. Case matters.
+func trimLabels(labels []string) []string {
+	var clean []string
+	for _, label := range labels {
+		if label = strings.TrimSpace(label); label != "" {
+			clean = append(clean, label)
+		}
+	}
+	return clean
 }
 
 func hasAll(have, want []string) bool {

@@ -25,3 +25,36 @@ func TestClaimJobByLabels(t *testing.T) {
 		t.Errorf("job needing a missing label is %q", left.Status)
 	}
 }
+
+func TestLabelMatchDirection(t *testing.T) {
+	s := New()
+	plain := s.RegisterAgent(&models.AgentRegisterRequest{Name: "plain"})
+	s.CreateJob(&models.SubmitJobRequest{Command: "true", Labels: []string{"linux"}})
+	if got := s.ClaimJob(plain.ID); got != nil {
+		t.Fatalf("an agent without labels claimed a job needing %v", got.Labels)
+	}
+
+	// An agent may have more labels than a job asks for, also none at all.
+	s = New()
+	rich := s.RegisterAgent(&models.AgentRegisterRequest{Name: "rich", Labels: []string{"linux", "x64"}})
+	for _, labels := range [][]string{{"linux"}, nil} {
+		job := s.CreateJob(&models.SubmitJobRequest{Command: "true", Labels: labels})
+		got := s.ClaimJob(rich.ID)
+		if got == nil || got.ID != job.ID {
+			t.Fatalf("job needing %v was not claimed", labels)
+		}
+		if err := s.CompleteJob(got.ID, rich.ID, &models.AgentJobResult{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// `--labels "linux, x64"` must not register " x64".
+func TestLabelsAreTrimmed(t *testing.T) {
+	s := New()
+	agent := s.RegisterAgent(&models.AgentRegisterRequest{Name: "a", Labels: []string{"linux", " x64", ""}})
+	job := s.CreateJob(&models.SubmitJobRequest{Command: "true", Labels: []string{"x64 ", " "}})
+	if got := s.ClaimJob(agent.ID); got == nil || got.ID != job.ID {
+		t.Fatal("padded labels did not match")
+	}
+}
