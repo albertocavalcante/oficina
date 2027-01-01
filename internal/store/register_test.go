@@ -84,3 +84,25 @@ func TestJobOfARestartedAgentFailsAfterTheLimit(t *testing.T) {
 		t.Errorf("status = %s, want failed", got.Status)
 	}
 }
+
+func TestPollingAgentIsOnlineAgain(t *testing.T) {
+	s, advance := newClockStore()
+	agent := register(s, "one")
+	advance(agentOfflineThreshold + time.Second)
+	if got := s.ListAgents()[0].Status; got != agentStatusOffline {
+		t.Fatalf("status = %s, want offline", got)
+	}
+
+	if err := s.AbandonJob(agent.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := s.ListAgents()[0].Status; got != agentStatusOnline {
+		t.Errorf("status = %s, want online", got)
+	}
+	// So another process with its name does not drop its record.
+	register(s, "two")
+	if n := len(s.ListAgents()); n != 2 {
+		t.Errorf("agents = %d, want 2", n)
+	}
+}

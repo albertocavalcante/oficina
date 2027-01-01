@@ -196,6 +196,8 @@ func (s *Store) AbandonJob(agentID string) error {
 	if job, ok := s.jobs[agent.CurrentJob]; ok {
 		s.finishLocked(job, models.JobStatusFailed, errAgentMovedOn)
 	}
+	// It may have been marked offline while it was silent.
+	agent.Status = agentStatusOnline
 	return nil
 }
 
