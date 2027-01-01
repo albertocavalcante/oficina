@@ -34,7 +34,10 @@ func TestDashboard(t *testing.T) {
 		}
 	}
 
-	// The real server routes unknown pages there too, and API routes elsewhere.
+	// The real server routes pages there, built or not, and API routes elsewhere.
+	if rec := doRequest(t, handler, http.MethodGet, "/agents", nil); rec.Code != http.StatusOK && !strings.Contains(rec.Body.String(), "not built") {
+		t.Errorf("GET /agents = %d %q", rec.Code, rec.Body)
+	}
 	if rec := doRequest(t, handler, http.MethodGet, "/api/jobs", nil); rec.Header().Get("Content-Type") != "application/json" {
 		t.Errorf("GET /api/jobs is no longer the API: %d %q", rec.Code, rec.Body)
 	}

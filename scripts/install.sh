@@ -117,7 +117,7 @@ if [[ -z "$BINARY" ]]; then
         exit 1
     fi
     if [[ "$COMPONENT" == "server" && ! -f "${REPO_DIR}/ui/dist/index.html" ]]; then
-        echo "Warning: the dashboard is not built, so this server will not serve it (run 'just build-ui' first)"
+        echo "Warning: the dashboard is not built, so this server will not serve it ('just install-server-service' builds it in)"
     fi
     echo "Building from source..."
     cd "$REPO_DIR"

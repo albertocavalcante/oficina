@@ -75,9 +75,9 @@ release: build-ui
 install-agent-service server name="oficina-agent" labels="":
     scripts/install.sh --server {{server}} --name {{name}} {{ if labels != "" { "--labels " + labels } else { "" } }} --service
 
-# Install server as a launchd service (macOS)
+# Install server as a launchd service (macOS), from a fresh build
 [macos]
-install-server-service: build-ui
+install-server-service: (build-server "darwin" if arch() == "aarch64" { "arm64" } else { "amd64" })
     scripts/install.sh --component server --service
 
 # Install agent as a systemd service (Linux)
@@ -85,9 +85,9 @@ install-server-service: build-ui
 install-agent-service server name="oficina-agent" labels="":
     scripts/install.sh --server {{server}} --name {{name}} {{ if labels != "" { "--labels " + labels } else { "" } }} --service
 
-# Install server as a systemd service (Linux)
+# Install server as a systemd service (Linux), from a fresh build
 [linux]
-install-server-service: build-ui
+install-server-service: (build-server "linux" if arch() == "aarch64" { "arm64" } else { "amd64" })
     scripts/install.sh --component server --service
 
 # Install agent as a Windows service via NSSM
@@ -95,9 +95,9 @@ install-server-service: build-ui
 install-agent-service server name="oficina-agent" labels="":
     powershell -ExecutionPolicy Bypass -File scripts\install.ps1 -Server {{server}} -Name {{name}} {{ if labels != "" { "-Labels " + labels } else { "" } }} -Service nssm
 
-# Install server as a Windows service via NSSM
+# Install server as a Windows service via NSSM, from a fresh build
 [windows]
-install-server-service: build-ui
+install-server-service: (build-server "windows" if arch() == "aarch64" { "arm64" } else { "amd64" })
     powershell -ExecutionPolicy Bypass -File scripts\install.ps1 -Component server -Service nssm
 
 # Uninstall agent service (macOS)
