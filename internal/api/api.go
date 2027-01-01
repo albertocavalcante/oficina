@@ -133,50 +133,44 @@ func (s *Server) handleStreamLogs(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
 
-	// Send existing logs first.
-	for _, line := range s.store.GetLogs(jobID) {
-		data, _ := json.Marshal(line)
-		_, _ = fmt.Fprintf(w, "data: %s\n\n", data)
-	}
-	flusher.Flush()
+	// Subscribe before reading, so that nothing appended in between is missed.
+	news := s.store.SubscribeLogs(jobID)
+	defer s.store.UnsubscribeLogs(jobID, news)
 
-	// Check if job is already finished.
-	job, exists := s.store.GetJob(jobID)
-	if exists && (job.Status == models.JobStatusSucceeded || job.Status == models.JobStatusFailed || job.Status == models.JobStatusCancelled) {
-		_, _ = fmt.Fprintf(w, "event: done\ndata: %q\n\n", job.Status) //nolint:gosec // SSE stream, not HTML
-		flusher.Flush()
-		return
-	}
+	keepalive := time.NewTicker(s.longPollTimeout)
+	defer keepalive.Stop()
 
-	// Subscribe for new lines.
-	ch := s.store.SubscribeLogs(jobID)
-	defer s.store.UnsubscribeLogs(jobID, ch)
-
+	// The store holds every line, so a slow reader falls behind but loses none.
+	sent := 0
 	for {
-		select {
-		case line, ok := <-ch:
-			if !ok {
-				return
-			}
+		lines, status, _ := s.store.LogsSince(jobID, sent)
+		for _, line := range lines {
 			data, _ := json.Marshal(line)
 			_, _ = fmt.Fprintf(w, "data: %s\n\n", data)
-			flusher.Flush()
+		}
+		sent += len(lines)
+
+		finished := isFinished(status)
+		if finished {
+			_, _ = fmt.Fprintf(w, "event: done\ndata: %q\n\n", status) //nolint:gosec // SSE stream, not HTML
+		}
+		flusher.Flush()
+		if finished {
+			return
+		}
+
+		select {
+		case <-news:
 		case <-r.Context().Done():
 			return
-		case <-time.After(s.longPollTimeout):
-			// Send keepalive comment.
+		case <-keepalive.C:
 			_, _ = fmt.Fprint(w, ": keepalive\n\n")
-			flusher.Flush()
-
-			// Check if job finished while we were waiting.
-			j, exists := s.store.GetJob(jobID)
-			if exists && (j.Status == models.JobStatusSucceeded || j.Status == models.JobStatusFailed || j.Status == models.JobStatusCancelled) {
-				_, _ = fmt.Fprintf(w, "event: done\ndata: %q\n\n", j.Status) //nolint:gosec // SSE stream, not HTML
-				flusher.Flush()
-				return
-			}
 		}
 	}
+}
+
+func isFinished(status models.JobStatus) bool {
+	return status == models.JobStatusSucceeded || status == models.JobStatusFailed || status == models.JobStatusCancelled
 }
 
 // --- Agent Handlers ---

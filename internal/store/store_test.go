@@ -423,83 +423,55 @@ func TestAppendAndGetLogs(t *testing.T) {
 func TestSubscribeLogs(t *testing.T) {
 	s := New()
 	job := mustCreateJob(t, s, "echo sub")
+	first, second := s.SubscribeLogs(job.ID), s.SubscribeLogs(job.ID)
 
-	ch := s.SubscribeLogs(job.ID)
-
-	line := models.LogLine{Timestamp: time.Now(), Stream: testStream, Text: "hello"}
-	mustAppend(t, s, job.ID, []models.LogLine{line})
-
-	select {
-	case got := <-ch:
-		if got.Text != "hello" {
-			t.Errorf("expected %q, got %q", "hello", got.Text)
-		}
-	case <-time.After(time.Second):
-		t.Fatal("timed out waiting for log line")
+	// More appends than anyone reads: one pending signal, and every line kept.
+	for i := range 200 {
+		mustAppend(t, s, job.ID, []models.LogLine{{Stream: testStream, Text: fmt.Sprintf("line-%d", i)}})
 	}
 
-	// Unsubscribe closes channel.
-	s.UnsubscribeLogs(job.ID, ch)
-	_, open := <-ch
-	if open {
-		t.Error("expected channel to be closed after unsubscribe")
+	for i, ch := range []chan struct{}{first, second} {
+		if len(ch) != 1 {
+			t.Errorf("subscriber %d has %d signals, want 1", i, len(ch))
+		}
+		s.UnsubscribeLogs(job.ID, ch)
+	}
+	lines, status, ok := s.LogsSince(job.ID, 150)
+	if !ok || status != models.JobStatusRunning || len(lines) != 50 || lines[0].Text != "line-150" {
+		t.Errorf("LogsSince = %d lines, %q, %v", len(lines), status, ok)
+	}
+	if lines, _, _ := s.LogsSince(job.ID, 500); len(lines) != 0 {
+		t.Errorf("past the end: %d lines", len(lines))
+	}
+	if _, _, ok := s.LogsSince("nonexistent", 0); ok {
+		t.Error("unknown job reported as known")
 	}
 }
 
-func TestSubscribeLogsFanOut(t *testing.T) {
+// Run with -race: subscribers come and go while lines are appended.
+func TestUnsubscribeDuringAppend(t *testing.T) {
 	s := New()
-	job := mustCreateJob(t, s, "echo fanout")
+	job := mustCreateJob(t, s, "echo churn")
+	mustAppend(t, s, job.ID, nil)
+	running, _ := s.GetJob(job.ID)
 
-	ch1 := s.SubscribeLogs(job.ID)
-	ch2 := s.SubscribeLogs(job.ID)
-
-	line := models.LogLine{Timestamp: time.Now(), Stream: testStream, Text: "broadcast"}
-	mustAppend(t, s, job.ID, []models.LogLine{line})
-
-	for i, ch := range []chan models.LogLine{ch1, ch2} {
-		select {
-		case got := <-ch:
-			if got.Text != "broadcast" {
-				t.Errorf("subscriber %d: expected %q, got %q", i, "broadcast", got.Text)
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			for range 100 {
+				s.UnsubscribeLogs(job.ID, s.SubscribeLogs(job.ID))
 			}
-		case <-time.After(time.Second):
-			t.Fatalf("subscriber %d: timed out", i)
-		}
+		}()
+		go func() {
+			defer wg.Done()
+			for range 100 {
+				_ = s.AppendLogs(job.ID, running.AgentID, []models.LogLine{{Text: "x"}})
+			}
+		}()
 	}
-
-	s.UnsubscribeLogs(job.ID, ch1)
-	s.UnsubscribeLogs(job.ID, ch2)
-}
-
-func TestSubscribeLogsSlowSubscriber(t *testing.T) {
-	s := New()
-	job := mustCreateJob(t, s, "echo slow")
-
-	ch := s.SubscribeLogs(job.ID)
-
-	// Send more lines than the buffer can hold (logSubscriberBuffer = 64).
-	total := logSubscriberBuffer + 20
-	lines := make([]models.LogLine, 0, total)
-	for i := range total {
-		lines = append(lines, models.LogLine{
-			Timestamp: time.Now(),
-			Stream:    testStream,
-			Text:      fmt.Sprintf("line-%d", i),
-		})
-	}
-	mustAppend(t, s, job.ID, lines)
-
-	// Drain: only buffer-size lines should have been delivered.
-	var received int
-	for len(ch) > 0 {
-		<-ch
-		received++
-	}
-	if received != logSubscriberBuffer {
-		t.Errorf("expected %d lines (buffer size), got %d", logSubscriberBuffer, received)
-	}
-
-	s.UnsubscribeLogs(job.ID, ch)
+	wg.Wait()
 }
 
 // --- Concurrency ---
