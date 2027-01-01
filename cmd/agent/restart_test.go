@@ -82,7 +82,7 @@ func TestAgentRegistersAgainWhileRunningAJob(t *testing.T) {
 	defer srv.Close()
 
 	a := &agentRunner{
-		serverURL: srv.URL, name: "a1", instanceID: newInstanceID(),
+		serverURL: srv.URL, name: "a1",
 		logger: discard, client: srv.Client(), pollClient: srv.Client(),
 		heartbeat: 10 * time.Millisecond,
 	}
