@@ -68,7 +68,7 @@ func TestSilentAgentLosesItsJob(t *testing.T) {
 	if !errors.Is(err, ErrConflict) {
 		t.Errorf("late result: err = %v, want conflict", err)
 	}
-	if err := s.AppendLogs(jobID, agentID, []models.LogLine{{Text: "late"}}); !errors.Is(err, ErrConflict) {
+	if err := s.AppendLogs(jobID, agentID, 0, []models.LogLine{{Text: "late"}}); !errors.Is(err, ErrConflict) {
 		t.Errorf("late logs: err = %v, want conflict", err)
 	}
 	if got, _ := s.GetJob(jobID); got.Status != models.JobStatusFailed || logCount(s, jobID) != 0 {

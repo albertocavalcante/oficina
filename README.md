@@ -276,7 +276,7 @@ helm install oficina ./chart \
 | `POST` | `/api/agent/heartbeat` | Heartbeat (`X-Agent-ID` header), also needed during a job (404: register again) |
 | `GET` | `/api/agent/next` | Long-poll for next job (30s timeout) (404: register again) |
 | `POST` | `/api/agent/jobs/{id}/log` | Upload log batch (`X-Agent-ID` header) |
-| `POST` | `/api/agent/jobs/{id}/result` | Report job result `{exitCode, error?}` (`X-Agent-ID` header) |
+| `POST` | `/api/agent/jobs/{id}/result` | Report job result `{exitCode, error?, lostLogLines?}` (`X-Agent-ID` header) |
 
 A running job fails with `agent lost` when its agent is silent for 60 seconds, or asks for new work without reporting it. Logs and results are accepted only from the agent running the job.
 

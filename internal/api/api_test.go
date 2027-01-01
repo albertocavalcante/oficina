@@ -116,7 +116,7 @@ func mustAppend(t *testing.T, s *store.Store, jobID string, lines []models.LogLi
 		agentID = s.RegisterAgent(&models.AgentRegisterRequest{Name: "logger", OS: testOS, Arch: testArch}).ID
 		s.ClaimJob(agentID)
 	}
-	if err := s.AppendLogs(jobID, agentID, lines); err != nil {
+	if err := s.AppendLogs(jobID, agentID, 0, lines); err != nil {
 		t.Fatalf("append logs: %v", err)
 	}
 }

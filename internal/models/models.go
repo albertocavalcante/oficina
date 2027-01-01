@@ -75,9 +75,14 @@ type AgentRegisterRequest struct {
 type AgentJobResult struct {
 	ExitCode int    `json:"exitCode"`
 	Error    string `json:"error,omitempty"`
+	// LostLogLines counts the lines whose upload the agent gave up on.
+	LostLogLines int `json:"lostLogLines,omitempty"`
 }
 
 // AgentLogBatch is a batch of log lines sent by the agent.
 type AgentLogBatch struct {
+	// Seq numbers a job's batches from 1, so that a repeated upload is not
+	// stored twice. Zero means an unnumbered batch.
+	Seq   int       `json:"seq,omitempty"`
 	Lines []LogLine `json:"lines"`
 }

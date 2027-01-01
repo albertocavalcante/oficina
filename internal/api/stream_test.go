@@ -40,7 +40,7 @@ func TestStreamDeliversEveryLine(t *testing.T) {
 	line := func(i int) models.LogLine {
 		return models.LogLine{Stream: testStream, Text: fmt.Sprintf("line-%d.", i)}
 	}
-	if err := s.AppendLogs(jobID, agentID, []models.LogLine{line(0)}); err != nil {
+	if err := s.AppendLogs(jobID, agentID, 0, []models.LogLine{line(0)}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -52,7 +52,7 @@ func TestStreamDeliversEveryLine(t *testing.T) {
 		for i := 1; i < total; i++ {
 			batch = append(batch, line(i))
 		}
-		if err := s.AppendLogs(jobID, agentID, batch); err != nil {
+		if err := s.AppendLogs(jobID, agentID, 0, batch); err != nil {
 			t.Error(err)
 		}
 		if err := s.CompleteJob(jobID, agentID, &models.AgentJobResult{}); err != nil {
