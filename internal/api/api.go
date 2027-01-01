@@ -249,6 +249,8 @@ func (s *Server) handleClaimJob(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusNoContent)
 			return
 		case <-r.Context().Done():
+			// The client left or the server is stopping: either way, no job.
+			w.WriteHeader(http.StatusNoContent)
 			return
 		}
 	}
