@@ -369,7 +369,7 @@ func TestListAgents(t *testing.T) {
 
 	// Marks offline if LastSeen > 60s ago.
 	s.mu.Lock()
-	agent.LastSeen = time.Now().Add(-2 * agentOfflineThreshold)
+	s.agents[agent.ID].LastSeen = time.Now().Add(-2 * agentOfflineThreshold)
 	s.mu.Unlock()
 
 	agents = s.ListAgents()
@@ -385,7 +385,7 @@ func TestListAgents(t *testing.T) {
 	s.ClaimJob(agent.ID)
 
 	s.mu.Lock()
-	agent.LastSeen = time.Now().Add(-2 * agentOfflineThreshold)
+	s.agents[agent.ID].LastSeen = time.Now().Add(-2 * agentOfflineThreshold)
 	s.mu.Unlock()
 
 	agents = s.ListAgents()

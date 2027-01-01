@@ -2,9 +2,11 @@
 package store
 
 import (
+	"cmp"
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -32,7 +34,8 @@ const (
 	agentStatusOffline = "offline"
 )
 
-// Store holds all application state in memory.
+// Store holds all application state in memory. Jobs and agents leave the store
+// only as copies, so callers can read them without its lock.
 type Store struct {
 	mu     sync.RWMutex
 	jobs   map[string]*models.Job
@@ -74,7 +77,7 @@ func (s *Store) CreateJob(req *models.SubmitJobRequest) *models.Job {
 		CreatedAt: time.Now(),
 	}
 	s.jobs[job.ID] = job
-	return job
+	return snapshot(job)
 }
 
 // GetJob returns a snapshot of a job by ID.
@@ -86,8 +89,7 @@ func (s *Store) GetJob(id string) (*models.Job, bool) {
 	if !ok {
 		return nil, false
 	}
-	cp := *j
-	return &cp, true
+	return snapshot(j), true
 }
 
 // ListJobs returns all jobs, newest first.
@@ -97,8 +99,11 @@ func (s *Store) ListJobs() []*models.Job {
 	s.expireLocked()
 	result := make([]*models.Job, 0, len(s.jobs))
 	for _, j := range s.jobs {
-		result = append(result, j)
+		result = append(result, snapshot(j))
 	}
+	slices.SortFunc(result, func(a, b *models.Job) int {
+		return cmp.Or(b.CreatedAt.Compare(a.CreatedAt), cmp.Compare(a.ID, b.ID))
+	})
 	return result
 }
 
@@ -142,7 +147,7 @@ func (s *Store) ClaimJob(agentID string) *models.Job {
 		agent.CurrentJob = oldest.ID
 	}
 
-	return oldest
+	return snapshot(oldest)
 }
 
 // CompleteJob records the result an agent reports for a job it is running.
@@ -262,7 +267,7 @@ func (s *Store) RegisterAgent(req *models.AgentRegisterRequest) *models.Agent {
 		a.Labels = req.Labels
 		a.Status = agentStatusOnline
 		a.LastSeen = s.now()
-		return a
+		return snapshot(a)
 	}
 
 	agent := &models.Agent{
@@ -275,7 +280,7 @@ func (s *Store) RegisterAgent(req *models.AgentRegisterRequest) *models.Agent {
 		LastSeen: s.now(),
 	}
 	s.agents[agent.ID] = agent
-	return agent
+	return snapshot(agent)
 }
 
 // Heartbeat updates an agent's last-seen time.
@@ -303,7 +308,7 @@ func (s *Store) ListAgents() []*models.Agent {
 	s.expireLocked()
 	result := make([]*models.Agent, 0, len(s.agents))
 	for _, a := range s.agents {
-		result = append(result, a)
+		result = append(result, snapshot(a))
 	}
 	return result
 }
@@ -368,6 +373,13 @@ func (s *Store) UnsubscribeLogs(jobID string, ch chan models.LogLine) {
 			return
 		}
 	}
+}
+
+// snapshot returns a shallow copy. The store replaces the maps, slices and
+// pointers inside a job or agent and never writes through them.
+func snapshot[T any](v *T) *T {
+	cp := *v
+	return &cp
 }
 
 func newID() string {
