@@ -6,6 +6,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -99,6 +100,9 @@ func notifyShutdown(parent context.Context) (context.Context, context.CancelFunc
 	return signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM)
 }
 
+// errUnknownAgent reports that the server has no record of this agent.
+var errUnknownAgent = errors.New("the server does not know this agent")
+
 type agentRunner struct {
 	serverURL  string
 	name       string
@@ -112,16 +116,9 @@ type agentRunner struct {
 }
 
 func (a *agentRunner) run(ctx context.Context) error {
-	// Register with server.
-	agent, err := a.register(ctx)
-	if err != nil {
+	if err := a.join(ctx); err != nil {
 		return fmt.Errorf("registration failed: %w", err)
 	}
-	a.agentID = agent.ID
-	a.logger.Info("registered with server",
-		"agent_id", a.agentID,
-		"name", agent.Name,
-	)
 
 	// Poll loop.
 	a.logger.Info("polling for jobs", "server", a.serverURL)
@@ -134,6 +131,10 @@ func (a *agentRunner) run(ctx context.Context) error {
 		}
 
 		job, err := a.pollForJob(ctx)
+		if errors.Is(err, errUnknownAgent) {
+			a.logger.Warn("registering again", "reason", err)
+			err = a.join(ctx)
+		}
 		if err != nil {
 			if ctx.Err() != nil {
 				continue // stopping, the request was cancelled
@@ -152,6 +153,17 @@ func (a *agentRunner) run(ctx context.Context) error {
 		a.logger.Info("job received", "id", job.ID, "name", job.Name)
 		a.executeJob(ctx, job)
 	}
+}
+
+// join registers with the server and adopts the ID it assigns.
+func (a *agentRunner) join(ctx context.Context) error {
+	agent, err := a.register(ctx)
+	if err != nil {
+		return err
+	}
+	a.agentID = agent.ID
+	a.logger.Info("registered with server", "agent_id", a.agentID, "name", agent.Name)
+	return nil
 }
 
 func (a *agentRunner) register(ctx context.Context) (*models.Agent, error) {
@@ -175,6 +187,10 @@ func (a *agentRunner) register(ctx context.Context) (*models.Agent, error) {
 	}
 	defer func() { _ = resp.Body.Close() }()
 
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("server answered %s", resp.Status)
+	}
+
 	var agent models.Agent
 	if err := json.NewDecoder(resp.Body).Decode(&agent); err != nil {
 		return nil, err
@@ -195,8 +211,14 @@ func (a *agentRunner) pollForJob(ctx context.Context) (*models.Job, error) {
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	if resp.StatusCode == http.StatusNoContent {
+	switch resp.StatusCode {
+	case http.StatusOK:
+	case http.StatusNoContent:
 		return nil, nil
+	case http.StatusNotFound:
+		return nil, errUnknownAgent
+	default:
+		return nil, fmt.Errorf("server answered %s", resp.Status)
 	}
 
 	var job models.Job

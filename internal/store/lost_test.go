@@ -90,7 +90,9 @@ func TestAgentAskingForWorkAbandonsItsJob(t *testing.T) {
 	s, _ := newClockStore()
 	agentID, jobID := runningJob(t, s)
 
-	s.AbandonJob(agentID)
+	if err := s.AbandonJob(agentID); err != nil {
+		t.Fatal(err)
+	}
 
 	job, _ := s.GetJob(jobID)
 	if job.Status != models.JobStatusFailed || job.Error != errAgentMovedOn {
