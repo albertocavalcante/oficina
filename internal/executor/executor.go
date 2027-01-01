@@ -3,18 +3,24 @@ package executor
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"runtime"
 	"time"
+	"unicode/utf8"
 
 	"github.com/albertocavalcante/oficina/internal/models"
 )
 
-const shellCmd = "cmd"
+const (
+	shellCmd     = "cmd"
+	maxLineBytes = 1 << 20
+)
 
 // Result holds the outcome of a command execution.
 type Result struct {
@@ -45,13 +51,16 @@ func Run(ctx context.Context, job *models.Job, onLine func(models.LogLine)) Resu
 		return Result{ExitCode: 1, Error: fmt.Sprintf("start: %v", err)}
 	}
 
-	scanner := bufio.NewScanner(stdout)
-	for scanner.Scan() {
+	readErr := readLines(stdout, func(text string) {
 		onLine(models.LogLine{
 			Timestamp: time.Now(),
 			Stream:    "stdout",
-			Text:      scanner.Text(),
+			Text:      text,
 		})
+	})
+	if readErr != nil {
+		// Keep draining so the command cannot block on a full pipe.
+		_, _ = io.Copy(io.Discard, stdout)
 	}
 
 	if err := cmd.Wait(); err != nil {
@@ -62,7 +71,64 @@ func Run(ctx context.Context, job *models.Job, onLine func(models.LogLine)) Resu
 		return Result{ExitCode: 1, Error: fmt.Sprintf("wait: %v", err)}
 	}
 
+	if readErr != nil {
+		return Result{ExitCode: 1, Error: fmt.Sprintf("read output: %v", readErr)}
+	}
+
 	return Result{ExitCode: 0}
+}
+
+// readLines calls emit for each line of r, without its line ending. A line
+// longer than maxLineBytes is delivered in several pieces to bound memory.
+func readLines(r io.Reader, emit func(string)) error {
+	br := bufio.NewReader(r)
+	var line []byte
+	split := false // the current line has already been emitted in part
+	for {
+		chunk, err := br.ReadSlice('\n')
+		line = append(line, chunk...)
+		complete := err == nil
+
+		for len(line) > maxLineBytes+len("\r\n") {
+			n := maxLineBytes
+			for n > maxLineBytes-utf8.UTFMax && !utf8.RuneStart(line[n]) {
+				n--
+			}
+			emit(string(line[:n]))
+			line = append(line[:0], line[n:]...)
+			split = true
+		}
+
+		if errors.Is(err, bufio.ErrBufferFull) {
+			continue
+		}
+
+		text := line
+		if complete {
+			text = bytes.TrimSuffix(text[:len(text)-1], []byte("\r"))
+		}
+		if len(text) > maxLineBytes {
+			n := maxLineBytes
+			for n > maxLineBytes-utf8.UTFMax && !utf8.RuneStart(text[n]) {
+				n--
+			}
+			emit(string(text[:n]))
+			text = text[n:]
+			split = true
+		}
+		// An empty line is output too, but an empty rest of a split line is not.
+		if len(text) > 0 || (complete && !split) {
+			emit(string(text))
+		}
+		line, split = line[:0], false
+
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+	}
 }
 
 func shellCommand(shell string) (executable, flag string) {
