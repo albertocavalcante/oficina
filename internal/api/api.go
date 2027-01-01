@@ -3,6 +3,7 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -220,8 +221,8 @@ func (s *Server) handleClaimJob(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Update heartbeat on every poll.
-	_ = s.store.Heartbeat(agentID)
+	// An agent that asks for work is alive and idle.
+	s.store.AbandonJob(agentID)
 
 	// Try immediately.
 	if job := s.store.ClaimJob(agentID); job != nil {
@@ -262,7 +263,10 @@ func (s *Server) handleAgentLog(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	s.store.AppendLogs(jobID, batch.Lines)
+	if err := s.store.AppendLogs(jobID, r.Header.Get("X-Agent-ID"), batch.Lines); err != nil {
+		storeError(w, err)
+		return
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -275,8 +279,8 @@ func (s *Server) handleAgentResult(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := s.store.CompleteJob(jobID, &result); err != nil {
-		httpError(w, err.Error(), http.StatusNotFound)
+	if err := s.store.CompleteJob(jobID, r.Header.Get("X-Agent-ID"), &result); err != nil {
+		storeError(w, err)
 		return
 	}
 
@@ -297,6 +301,16 @@ func writeJSON(w http.ResponseWriter, v any) {
 
 func httpError(w http.ResponseWriter, msg string, code int) {
 	http.Error(w, msg, code)
+}
+
+// storeError answers 404 for something unknown and 409 for a report that does
+// not match the job's state.
+func storeError(w http.ResponseWriter, err error) {
+	code := http.StatusConflict
+	if errors.Is(err, store.ErrNotFound) {
+		code = http.StatusNotFound
+	}
+	httpError(w, err.Error(), code)
 }
 
 func withCORS(next http.Handler) http.Handler {

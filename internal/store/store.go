@@ -3,6 +3,7 @@ package store
 
 import (
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -16,6 +17,21 @@ const (
 	logSubscriberBuffer   = 64
 )
 
+var (
+	// ErrNotFound reports an unknown job or agent.
+	ErrNotFound = errors.New("not found")
+	// ErrConflict reports a job that is not running on the reporting agent.
+	ErrConflict = errors.New("not running on this agent")
+)
+
+// Why the server ended a job itself. The command's real outcome is unknown.
+const (
+	errAgentSilent     = "agent lost: no heartbeat"
+	errAgentMovedOn    = "agent lost: it asked for new work without reporting this job"
+	agentStatusBusy    = "busy"
+	agentStatusOffline = "offline"
+)
+
 // Store holds all application state in memory.
 type Store struct {
 	mu     sync.RWMutex
@@ -26,6 +42,8 @@ type Store struct {
 	// SSE subscribers for log streaming, keyed by job ID.
 	logSubs   map[string][]chan models.LogLine
 	logSubsMu sync.RWMutex
+
+	now func() time.Time
 }
 
 // New creates an empty store.
@@ -35,6 +53,7 @@ func New() *Store {
 		agents:  make(map[string]*models.Agent),
 		logs:    make(map[string][]models.LogLine),
 		logSubs: make(map[string][]chan models.LogLine),
+		now:     time.Now,
 	}
 }
 
@@ -60,8 +79,9 @@ func (s *Store) CreateJob(req *models.SubmitJobRequest) *models.Job {
 
 // GetJob returns a snapshot of a job by ID.
 func (s *Store) GetJob(id string) (*models.Job, bool) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.expireLocked()
 	j, ok := s.jobs[id]
 	if !ok {
 		return nil, false
@@ -72,8 +92,9 @@ func (s *Store) GetJob(id string) (*models.Job, bool) {
 
 // ListJobs returns all jobs, newest first.
 func (s *Store) ListJobs() []*models.Job {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.expireLocked()
 	result := make([]*models.Job, 0, len(s.jobs))
 	for _, j := range s.jobs {
 		result = append(result, j)
@@ -81,10 +102,17 @@ func (s *Store) ListJobs() []*models.Job {
 	return result
 }
 
-// ClaimJob assigns the oldest pending job to an agent. Returns nil if no jobs available.
+// ClaimJob assigns the oldest pending job to an agent. Returns nil if no jobs
+// are available or the agent already runs one.
 func (s *Store) ClaimJob(agentID string) *models.Job {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.expireLocked()
+
+	agent := s.agents[agentID]
+	if agent != nil && agent.CurrentJob != "" {
+		return nil
+	}
 
 	var oldest *models.Job
 	for _, j := range s.jobs {
@@ -100,48 +128,96 @@ func (s *Store) ClaimJob(agentID string) *models.Job {
 		return nil
 	}
 
-	now := time.Now()
+	now := s.now()
 	oldest.Status = models.JobStatusRunning
 	oldest.AgentID = agentID
 	oldest.StartedAt = &now
 
 	// Update agent status.
-	if agent, ok := s.agents[agentID]; ok {
-		agent.Status = "busy"
+	if agent != nil {
+		agent.Status = agentStatusBusy
 		agent.CurrentJob = oldest.ID
 	}
 
 	return oldest
 }
 
-// CompleteJob marks a job as finished.
-func (s *Store) CompleteJob(jobID string, result *models.AgentJobResult) error {
+// CompleteJob records the result an agent reports for a job it is running.
+// A finished job never changes, so a late or repeated report is refused.
+func (s *Store) CompleteJob(jobID, agentID string, result *models.AgentJobResult) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	job, err := s.runningJobLocked(jobID, agentID)
+	if err != nil {
+		return err
+	}
+
+	status := models.JobStatusFailed
+	if result.ExitCode == 0 && result.Error == "" {
+		status = models.JobStatusSucceeded
+	}
+	exitCode := result.ExitCode
+	job.ExitCode = &exitCode
+	s.finishLocked(job, status, result.Error)
+	return nil
+}
+
+// AbandonJob is called when an agent asks for work: it is idle, so a job still
+// assigned to it will never be reported.
+func (s *Store) AbandonJob(agentID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	agent, ok := s.agents[agentID]
+	if !ok {
+		return
+	}
+	agent.LastSeen = s.now()
+	if job, ok := s.jobs[agent.CurrentJob]; ok {
+		s.finishLocked(job, models.JobStatusFailed, errAgentMovedOn)
+	}
+}
+
+func (s *Store) runningJobLocked(jobID, agentID string) (*models.Job, error) {
 	job, ok := s.jobs[jobID]
 	if !ok {
-		return fmt.Errorf("job %s not found", jobID)
+		return nil, fmt.Errorf("job %s: %w", jobID, ErrNotFound)
 	}
+	if job.Status != models.JobStatusRunning || job.AgentID != agentID {
+		return nil, fmt.Errorf("job %s is %s: %w", jobID, job.Status, ErrConflict)
+	}
+	if agent, ok := s.agents[agentID]; ok {
+		agent.LastSeen = s.now()
+	}
+	return job, nil
+}
 
-	now := time.Now()
+// finishLocked ends a running job and frees its agent.
+func (s *Store) finishLocked(job *models.Job, status models.JobStatus, reason string) {
+	now := s.now()
+	job.Status = status
+	job.Error = reason
 	job.EndedAt = &now
-	job.ExitCode = &result.ExitCode
-	job.Error = result.Error
 
-	if result.ExitCode == 0 && result.Error == "" {
-		job.Status = models.JobStatusSucceeded
-	} else {
-		job.Status = models.JobStatusFailed
-	}
-
-	// Free the agent.
-	if agent, ok := s.agents[job.AgentID]; ok {
+	if agent, ok := s.agents[job.AgentID]; ok && agent.CurrentJob == job.ID {
 		agent.Status = agentStatusOnline
 		agent.CurrentJob = ""
 	}
+}
 
-	return nil
+// expireLocked marks silent agents offline and fails the jobs they were running.
+func (s *Store) expireLocked() {
+	now := s.now()
+	for _, a := range s.agents {
+		if now.Sub(a.LastSeen) <= agentOfflineThreshold {
+			continue
+		}
+		if job, ok := s.jobs[a.CurrentJob]; ok {
+			s.finishLocked(job, models.JobStatusFailed, errAgentSilent)
+		}
+		a.Status = agentStatusOffline
+	}
 }
 
 // CancelJob marks a pending job as cancelled.
@@ -179,7 +255,7 @@ func (s *Store) RegisterAgent(req *models.AgentRegisterRequest) *models.Agent {
 		a.Arch = req.Arch
 		a.Labels = req.Labels
 		a.Status = agentStatusOnline
-		a.LastSeen = time.Now()
+		a.LastSeen = s.now()
 		return a
 	}
 
@@ -190,7 +266,7 @@ func (s *Store) RegisterAgent(req *models.AgentRegisterRequest) *models.Agent {
 		Arch:     req.Arch,
 		Labels:   req.Labels,
 		Status:   agentStatusOnline,
-		LastSeen: time.Now(),
+		LastSeen: s.now(),
 	}
 	s.agents[agent.ID] = agent
 	return agent
@@ -205,9 +281,10 @@ func (s *Store) Heartbeat(agentID string) error {
 	if !ok {
 		return fmt.Errorf("agent %s not found", agentID)
 	}
-	agent.LastSeen = time.Now()
-	if agent.CurrentJob == "" {
-		agent.Status = agentStatusOnline
+	agent.LastSeen = s.now()
+	agent.Status = agentStatusOnline
+	if agent.CurrentJob != "" {
+		agent.Status = agentStatusBusy
 	}
 	return nil
 }
@@ -217,12 +294,9 @@ func (s *Store) ListAgents() []*models.Agent {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	now := time.Now()
+	s.expireLocked()
 	result := make([]*models.Agent, 0, len(s.agents))
 	for _, a := range s.agents {
-		if now.Sub(a.LastSeen) > agentOfflineThreshold && a.Status != "busy" {
-			a.Status = "offline"
-		}
 		result = append(result, a)
 	}
 	return result
@@ -230,9 +304,14 @@ func (s *Store) ListAgents() []*models.Agent {
 
 // --- Logs ---
 
-// AppendLogs adds log lines to a job and notifies SSE subscribers.
-func (s *Store) AppendLogs(jobID string, lines []models.LogLine) {
+// AppendLogs adds log lines from the agent running a job and notifies SSE
+// subscribers.
+func (s *Store) AppendLogs(jobID, agentID string, lines []models.LogLine) error {
 	s.mu.Lock()
+	if _, err := s.runningJobLocked(jobID, agentID); err != nil {
+		s.mu.Unlock()
+		return err
+	}
 	s.logs[jobID] = append(s.logs[jobID], lines...)
 	s.mu.Unlock()
 
@@ -250,6 +329,7 @@ func (s *Store) AppendLogs(jobID string, lines []models.LogLine) {
 			}
 		}
 	}
+	return nil
 }
 
 // GetLogs returns all log lines for a job.
