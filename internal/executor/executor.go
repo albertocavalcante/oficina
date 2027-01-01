@@ -20,6 +20,8 @@ import (
 const (
 	shellCmd     = "cmd"
 	maxLineBytes = 1 << 20
+	// pipeGrace is how long output is still read after a cancellation.
+	pipeGrace = time.Second
 )
 
 // Result holds the outcome of a command execution.
@@ -50,6 +52,15 @@ func Run(ctx context.Context, job *models.Job, onLine func(models.LogLine)) Resu
 	if err := cmd.Start(); err != nil {
 		return Result{ExitCode: 1, Error: fmt.Sprintf("start: %v", err)}
 	}
+
+	// Wait's own delay only starts once the output is read to the end. A child
+	// that left the process group can hold the pipe open, so close it after a
+	// cancellation.
+	stopClose := context.AfterFunc(ctx, func() {
+		time.Sleep(pipeGrace)
+		_ = stdout.Close()
+	})
+	defer stopClose()
 
 	readErr := readLines(stdout, func(text string) {
 		onLine(models.LogLine{

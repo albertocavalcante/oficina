@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/signal"
 	"runtime"
+	"syscall"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -27,6 +28,15 @@ const (
 	pollRetryDelay        = 5 * time.Second
 	longPollClientTimeout = 35 * time.Second
 	logChannelSize        = 256
+
+	// Once the agent is stopping, its uploads get these much longer. Together
+	// they stay under the 10 seconds a container runtime waits before SIGKILL.
+	logStopGrace     = 4 * time.Second
+	resultStopGrace  = 8 * time.Second
+	attemptStopGrace = 3 * time.Second
+	resultAttempts   = 4
+	resultRetryDelay = time.Second
+	errAgentStopped  = "agent stopped"
 )
 
 func main() {
@@ -49,8 +59,10 @@ func main() {
 				Level: slog.LevelInfo,
 			}))
 
-			ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+			ctx, stop := notifyShutdown(context.Background())
 			defer stop()
+			// A second signal ends the agent at once.
+			context.AfterFunc(ctx, stop)
 
 			agent := &agentRunner{
 				serverURL:  serverURL,
@@ -59,6 +71,7 @@ func main() {
 				logger:     logger,
 				client:     &http.Client{Timeout: httpTimeout},
 				pollClient: &http.Client{Timeout: longPollClientTimeout},
+				retryDelay: resultRetryDelay,
 			}
 
 			return agent.run(ctx)
@@ -74,6 +87,12 @@ func main() {
 	}
 }
 
+// notifyShutdown cancels the context on Ctrl+C and on SIGTERM, which service
+// managers and container runtimes send.
+func notifyShutdown(parent context.Context) (context.Context, context.CancelFunc) {
+	return signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM)
+}
+
 type agentRunner struct {
 	serverURL  string
 	name       string
@@ -82,6 +101,7 @@ type agentRunner struct {
 	logger     *slog.Logger
 	client     *http.Client // short requests (register, logs, result)
 	pollClient *http.Client // long-poll with extended timeout
+	retryDelay time.Duration
 }
 
 func (a *agentRunner) run(ctx context.Context) error {
@@ -108,8 +128,14 @@ func (a *agentRunner) run(ctx context.Context) error {
 
 		job, err := a.pollForJob(ctx)
 		if err != nil {
+			if ctx.Err() != nil {
+				continue // stopping, the request was cancelled
+			}
 			a.logger.Error("poll error", "error", err)
-			time.Sleep(pollRetryDelay)
+			select {
+			case <-ctx.Done():
+			case <-time.After(pollRetryDelay):
+			}
 			continue
 		}
 		if job == nil {
@@ -174,6 +200,13 @@ func (a *agentRunner) pollForJob(ctx context.Context) (*models.Job, error) {
 }
 
 func (a *agentRunner) executeJob(ctx context.Context, job *models.Job) {
+	// Uploads outlive a stopping agent. Each grace counts from the stop, and is
+	// shared by all the uploads of its kind.
+	logCtx, cancelLogs := cancelAfterStop(context.WithoutCancel(ctx), ctx, logStopGrace)
+	defer cancelLogs()
+	resultCtx, cancelResult := cancelAfterStop(context.WithoutCancel(ctx), ctx, resultStopGrace)
+	defer cancelResult()
+
 	// Buffer log lines and flush periodically.
 	var logBuf []models.LogLine
 	logBytes := 0
@@ -196,7 +229,7 @@ func (a *agentRunner) executeJob(ctx context.Context, job *models.Job) {
 		if len(logBuf) == 0 {
 			return
 		}
-		a.sendLogs(ctx, job.ID, logBuf)
+		a.sendLogs(logCtx, job.ID, logBuf)
 		logBuf, logBytes = logBuf[:0], 0
 	}
 	add := func(line models.LogLine) {
@@ -217,6 +250,10 @@ func (a *agentRunner) executeJob(ctx context.Context, job *models.Job) {
 			flush()
 		case result = <-doneCh:
 			running = false
+			// Say why a command that was killed with the agent failed.
+			if ctx.Err() != nil && result.ExitCode != 0 && result.Error == "" {
+				result.Error = errAgentStopped
+			}
 		}
 	}
 
@@ -228,47 +265,83 @@ func (a *agentRunner) executeJob(ctx context.Context, job *models.Job) {
 	flush()
 
 	// Report result.
-	a.sendResult(ctx, job.ID, &result)
+	a.sendResult(resultCtx, ctx, job.ID, &result)
 	a.logger.Info("job finished", "id", job.ID, "exit_code", result.ExitCode)
 }
 
-func (a *agentRunner) sendLogs(ctx context.Context, jobID string, lines []models.LogLine) {
-	batch := models.AgentLogBatch{Lines: lines}
-	body, _ := json.Marshal(batch)
-
-	req, err := http.NewRequestWithContext(ctx, "POST", a.serverURL+"/api/agent/jobs/"+jobID+"/log", bytes.NewReader(body))
-	if err != nil {
-		return
+// cancelAfterStop returns a child of parent that is also cancelled grace after
+// stopping is done.
+func cancelAfterStop(parent, stopping context.Context, grace time.Duration) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(parent)
+	unregister := context.AfterFunc(stopping, func() {
+		select {
+		case <-ctx.Done():
+		case <-time.After(grace):
+			cancel()
+		}
+	})
+	return ctx, func() {
+		unregister()
+		cancel()
 	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-Agent-ID", a.agentID)
-
-	resp, err := a.client.Do(req)
-	if err != nil {
-		a.logger.Error("failed to send logs", "error", err)
-		return
-	}
-	_ = resp.Body.Close()
 }
 
-func (a *agentRunner) sendResult(ctx context.Context, jobID string, result *executor.Result) {
-	r := models.AgentJobResult{
+func (a *agentRunner) sendLogs(ctx context.Context, jobID string, lines []models.LogLine) {
+	body, _ := json.Marshal(models.AgentLogBatch{Lines: lines})
+	if _, err := a.report(ctx, jobID, "log", body); err != nil {
+		a.logger.Error("failed to send logs", "error", err)
+	}
+}
+
+// sendResult retries network and server errors: a lost result would leave
+// the job running. ctx bounds the whole upload; stopping says that the agent
+// is shutting down, which shortens each attempt.
+func (a *agentRunner) sendResult(ctx, stopping context.Context, jobID string, result *executor.Result) {
+	body, _ := json.Marshal(models.AgentJobResult{
 		ExitCode: result.ExitCode,
 		Error:    result.Error,
-	}
-	body, _ := json.Marshal(r)
+	})
 
-	req, err := http.NewRequestWithContext(ctx, "POST", a.serverURL+"/api/agent/jobs/"+jobID+"/result", bytes.NewReader(body))
+	var err error
+	for attempt := 1; attempt <= resultAttempts; attempt++ {
+		// A stalled attempt must leave time for another one.
+		attemptCtx, cancelAttempt := cancelAfterStop(ctx, stopping, attemptStopGrace)
+		var retry bool
+		retry, err = a.report(attemptCtx, jobID, "result", body)
+		cancelAttempt()
+		if !retry || ctx.Err() != nil {
+			break
+		}
+		if attempt < resultAttempts {
+			select {
+			case <-ctx.Done():
+			case <-time.After(a.retryDelay):
+			}
+		}
+	}
 	if err != nil {
-		return
+		a.logger.Error("failed to send result", "job_id", jobID, "error", err)
+	}
+}
+
+// report posts part of a job's outcome. retry is true when another attempt
+// could succeed.
+func (a *agentRunner) report(ctx context.Context, jobID, what string, body []byte) (retry bool, err error) {
+	req, err := http.NewRequestWithContext(ctx, "POST", a.serverURL+"/api/agent/jobs/"+jobID+"/"+what, bytes.NewReader(body))
+	if err != nil {
+		return false, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Agent-ID", a.agentID)
 
 	resp, err := a.client.Do(req)
 	if err != nil {
-		a.logger.Error("failed to send result", "error", err)
-		return
+		return true, err
 	}
 	_ = resp.Body.Close()
+	if resp.StatusCode >= http.StatusBadRequest {
+		return resp.StatusCode >= http.StatusInternalServerError,
+			fmt.Errorf("server answered %s", resp.Status)
+	}
+	return false, nil
 }
