@@ -116,6 +116,9 @@ if [[ -z "$BINARY" ]]; then
         echo "Error: not in the oficina repo and no pre-built binary found"
         exit 1
     fi
+    if [[ "$COMPONENT" == "server" && ! -f "${REPO_DIR}/ui/dist/index.html" ]]; then
+        echo "Warning: the dashboard is not built, so this server will not serve it ('just install-server-service' builds it in)"
+    fi
     echo "Building from source..."
     cd "$REPO_DIR"
     CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o "dist/${BINARY_NAME}" "./cmd/${COMPONENT}"

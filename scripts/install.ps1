@@ -102,6 +102,9 @@ if (-not $Binary) {
         $distDir = Join-Path $RepoDir "dist"
         if (-not (Test-Path $distDir)) { New-Item -ItemType Directory -Path $distDir | Out-Null }
         $env:CGO_ENABLED = "0"
+        if ($Component -eq "server" -and -not (Test-Path (Join-Path $RepoDir "ui\dist\index.html"))) {
+            Write-Host "Warning: the dashboard is not built, so this server will not serve it ('just install-server-service' builds it in)"
+        }
         & go build -trimpath -ldflags="-s -w" -o "dist\$BinaryName" "./cmd/$Component"
         if ($LASTEXITCODE -ne 0) { throw "Build failed" }
         $Binary = Join-Path $distDir $BinaryName

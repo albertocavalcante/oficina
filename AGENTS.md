@@ -11,7 +11,7 @@ Minimalistic pull-based job execution system with web dashboard.
                └──────────┘
 ```
 
-- **Server** (`cmd/server/`): Go HTTP server, serves API + static UI from `ui/dist/`
+- **Server** (`cmd/server/`): Go HTTP server, serves API + the UI embedded from `ui/dist/`
 - **Agent** (`cmd/agent/`): Polls server for jobs, executes commands, streams logs back
 - **UI** (`ui/`): SvelteKit 5 SPA, built to static files via `@sveltejs/adapter-static`
 

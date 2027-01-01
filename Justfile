@@ -29,7 +29,7 @@ build-ui:
 build-all: build-ui build
 
 # Install server and agent to $GOPATH/bin
-install:
+install: build-ui
     CGO_ENABLED=0 go install -trimpath -ldflags="{{ldflags}}" ./cmd/server ./cmd/agent
 
 # Install only the agent to $GOPATH/bin
@@ -37,7 +37,7 @@ install-agent:
     CGO_ENABLED=0 go install -trimpath -ldflags="{{ldflags}}" ./cmd/agent
 
 # Install only the server to $GOPATH/bin
-install-server:
+install-server: build-ui
     CGO_ENABLED=0 go install -trimpath -ldflags="{{ldflags}}" ./cmd/server
 
 # Cross-compile agent for a specific OS/arch
@@ -46,7 +46,7 @@ build-agent os arch:
     CGO_ENABLED=0 GOOS={{os}} GOARCH={{arch}} go build -trimpath -ldflags="{{ldflags}}" -o dist/oficina-agent-{{os}}-{{arch}}{{ if os == "windows" { ".exe" } else { "" } }} ./cmd/agent
 
 # Cross-compile server for a specific OS/arch
-build-server os arch:
+build-server os arch: build-ui
     @mkdir -p dist
     CGO_ENABLED=0 GOOS={{os}} GOARCH={{arch}} go build -trimpath -ldflags="{{ldflags}}" -o dist/oficina-server-{{os}}-{{arch}}{{ if os == "windows" { ".exe" } else { "" } }} ./cmd/server
 
@@ -75,9 +75,9 @@ release: build-ui
 install-agent-service server name="oficina-agent" labels="":
     scripts/install.sh --server {{server}} --name {{name}} {{ if labels != "" { "--labels " + labels } else { "" } }} --service
 
-# Install server as a launchd service (macOS)
+# Install server as a launchd service (macOS), from a fresh build
 [macos]
-install-server-service:
+install-server-service: (build-server "darwin" if arch() == "aarch64" { "arm64" } else { "amd64" })
     scripts/install.sh --component server --service
 
 # Install agent as a systemd service (Linux)
@@ -85,9 +85,9 @@ install-server-service:
 install-agent-service server name="oficina-agent" labels="":
     scripts/install.sh --server {{server}} --name {{name}} {{ if labels != "" { "--labels " + labels } else { "" } }} --service
 
-# Install server as a systemd service (Linux)
+# Install server as a systemd service (Linux), from a fresh build
 [linux]
-install-server-service:
+install-server-service: (build-server "linux" if arch() == "aarch64" { "arm64" } else { "amd64" })
     scripts/install.sh --component server --service
 
 # Install agent as a Windows service via NSSM
@@ -95,9 +95,9 @@ install-server-service:
 install-agent-service server name="oficina-agent" labels="":
     powershell -ExecutionPolicy Bypass -File scripts\install.ps1 -Server {{server}} -Name {{name}} {{ if labels != "" { "-Labels " + labels } else { "" } }} -Service nssm
 
-# Install server as a Windows service via NSSM
+# Install server as a Windows service via NSSM, from a fresh build (install.ps1 picks amd64)
 [windows]
-install-server-service:
+install-server-service: (build-server "windows" "amd64")
     powershell -ExecutionPolicy Bypass -File scripts\install.ps1 -Component server -Service nssm
 
 # Uninstall agent service (macOS)
