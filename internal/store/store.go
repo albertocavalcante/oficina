@@ -341,7 +341,7 @@ func (s *Store) AppendLogs(jobID, agentID string, seq int, lines []models.LogLin
 		s.mu.Unlock()
 		return err
 	}
-	if seq != 0 {
+	if seq > 0 {
 		if seq <= s.logSeq[jobID] {
 			s.mu.Unlock()
 			return nil

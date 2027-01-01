@@ -339,6 +339,9 @@ func (a *agentRunner) executeJob(ctx context.Context, job *models.Job) {
 	var logBuf []models.LogLine
 	logBytes := 0
 	batches, lost := 0, 0
+	// While the uploads fail, each later batch is tried only once: retrying them
+	// all would hold back the command, whose output waits behind the uploads.
+	logAttempts := uploadAttempts
 	flushTicker := time.NewTicker(logFlushInterval)
 	defer flushTicker.Stop()
 
@@ -360,7 +363,10 @@ func (a *agentRunner) executeJob(ctx context.Context, job *models.Job) {
 		}
 		batches++
 		batch := models.AgentLogBatch{Seq: batches, Lines: logBuf}
-		if err := a.sendLogs(logCtx, ctx, job.ID, batch); err != nil {
+		err := a.sendLogs(logCtx, ctx, job.ID, batch, logAttempts)
+		logAttempts = uploadAttempts
+		if err != nil {
+			logAttempts = 1
 			a.logger.Error("failed to send logs", "job_id", job.ID, "lines", len(logBuf), "error", err)
 			lost += len(logBuf)
 		}
@@ -424,15 +430,17 @@ func cancelAfterStop(parent, stopping context.Context, grace time.Duration) (con
 	}
 }
 
-func (a *agentRunner) sendLogs(ctx, stopping context.Context, jobID string, batch models.AgentLogBatch) error {
+func (a *agentRunner) sendLogs(
+	ctx, stopping context.Context, jobID string, batch models.AgentLogBatch, attempts int,
+) error {
 	body, _ := json.Marshal(batch)
-	return a.deliver(ctx, stopping, jobID, "log", body)
+	return a.deliver(ctx, stopping, jobID, "log", body, attempts)
 }
 
 // sendResult matters most: a lost result would leave the job running.
 func (a *agentRunner) sendResult(ctx, stopping context.Context, jobID string, result models.AgentJobResult) {
 	body, _ := json.Marshal(result)
-	if err := a.deliver(ctx, stopping, jobID, "result", body); err != nil {
+	if err := a.deliver(ctx, stopping, jobID, "result", body, uploadAttempts); err != nil {
 		a.logger.Error("failed to send result", "job_id", jobID, "error", err)
 	}
 }
@@ -440,9 +448,11 @@ func (a *agentRunner) sendResult(ctx, stopping context.Context, jobID string, re
 // deliver reports part of a job's outcome, retrying network and server errors.
 // ctx bounds the whole upload; stopping says that the agent is shutting down,
 // which shortens each attempt.
-func (a *agentRunner) deliver(ctx, stopping context.Context, jobID, what string, body []byte) error {
+func (a *agentRunner) deliver(
+	ctx, stopping context.Context, jobID, what string, body []byte, attempts int,
+) error {
 	var err error
-	for attempt := 1; attempt <= uploadAttempts; attempt++ {
+	for attempt := 1; attempt <= attempts; attempt++ {
 		// A stalled attempt must leave time for another one.
 		attemptCtx, cancelAttempt := cancelAfterStop(ctx, stopping, attemptStopGrace)
 		var retry bool
@@ -451,7 +461,7 @@ func (a *agentRunner) deliver(ctx, stopping context.Context, jobID, what string,
 		if !retry || ctx.Err() != nil {
 			break
 		}
-		if attempt < uploadAttempts {
+		if attempt < attempts {
 			select {
 			case <-ctx.Done():
 			case <-time.After(a.retryDelay):
