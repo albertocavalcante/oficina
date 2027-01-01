@@ -34,7 +34,7 @@ go.work.sum
 Thumbs.db
 
 # Build
-dist/
+/dist/
 bin/
 
 # Secrets
@@ -46,6 +46,8 @@ bin/
 lefthook-local.yml
 
 # UI
-ui/dist/
+# The .gitkeep lets the server compile before the dashboard is built.
+ui/dist/*
+!ui/dist/.gitkeep
 ui/node_modules/
 ui/.svelte-kit/

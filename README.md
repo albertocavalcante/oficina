@@ -48,7 +48,7 @@ just build       # Go binaries
 go run ./cmd/server --port 8080
 ```
 
-The dashboard is at `http://localhost:8080`. The server serves the static UI files from `ui/dist/`.
+The dashboard is at `http://localhost:8080`. It is embedded in the server binary from `ui/dist/`, so build the UI before the server.
 
 ### Install the Agent
 

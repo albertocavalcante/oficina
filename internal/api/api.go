@@ -12,6 +12,7 @@ import (
 
 	"github.com/albertocavalcante/oficina/internal/models"
 	"github.com/albertocavalcante/oficina/internal/store"
+	"github.com/albertocavalcante/oficina/ui"
 )
 
 const (
@@ -42,7 +43,7 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 
 	// --- Dashboard UI (embedded static files) ---
-	mux.Handle("GET /", http.FileServer(http.Dir("ui/dist")))
+	mux.Handle("GET /", dashboard(ui.Files()))
 
 	// --- Job management API ---
 	mux.HandleFunc("POST /api/jobs", s.handleCreateJob)

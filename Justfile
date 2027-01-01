@@ -29,7 +29,7 @@ build-ui:
 build-all: build-ui build
 
 # Install server and agent to $GOPATH/bin
-install:
+install: build-ui
     CGO_ENABLED=0 go install -trimpath -ldflags="{{ldflags}}" ./cmd/server ./cmd/agent
 
 # Install only the agent to $GOPATH/bin
@@ -37,7 +37,7 @@ install-agent:
     CGO_ENABLED=0 go install -trimpath -ldflags="{{ldflags}}" ./cmd/agent
 
 # Install only the server to $GOPATH/bin
-install-server:
+install-server: build-ui
     CGO_ENABLED=0 go install -trimpath -ldflags="{{ldflags}}" ./cmd/server
 
 # Cross-compile agent for a specific OS/arch
@@ -46,7 +46,7 @@ build-agent os arch:
     CGO_ENABLED=0 GOOS={{os}} GOARCH={{arch}} go build -trimpath -ldflags="{{ldflags}}" -o dist/oficina-agent-{{os}}-{{arch}}{{ if os == "windows" { ".exe" } else { "" } }} ./cmd/agent
 
 # Cross-compile server for a specific OS/arch
-build-server os arch:
+build-server os arch: build-ui
     @mkdir -p dist
     CGO_ENABLED=0 GOOS={{os}} GOARCH={{arch}} go build -trimpath -ldflags="{{ldflags}}" -o dist/oficina-server-{{os}}-{{arch}}{{ if os == "windows" { ".exe" } else { "" } }} ./cmd/server
 
@@ -77,7 +77,7 @@ install-agent-service server name="oficina-agent" labels="":
 
 # Install server as a launchd service (macOS)
 [macos]
-install-server-service:
+install-server-service: build-ui
     scripts/install.sh --component server --service
 
 # Install agent as a systemd service (Linux)
@@ -87,7 +87,7 @@ install-agent-service server name="oficina-agent" labels="":
 
 # Install server as a systemd service (Linux)
 [linux]
-install-server-service:
+install-server-service: build-ui
     scripts/install.sh --component server --service
 
 # Install agent as a Windows service via NSSM
@@ -97,7 +97,7 @@ install-agent-service server name="oficina-agent" labels="":
 
 # Install server as a Windows service via NSSM
 [windows]
-install-server-service:
+install-server-service: build-ui
     powershell -ExecutionPolicy Bypass -File scripts\install.ps1 -Component server -Service nssm
 
 # Uninstall agent service (macOS)
