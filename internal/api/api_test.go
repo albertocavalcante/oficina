@@ -681,3 +681,11 @@ func TestStreamLogsKeepaliveAndDoneAfterTimeout(t *testing.T) {
 		t.Errorf("expected done event in output:\n%s", output)
 	}
 }
+
+func TestClaimByUnknownAgentIsNotFound(t *testing.T) {
+	handler, _ := newTestServer(t)
+	rec := doRequest(t, handler, http.MethodGet, "/api/agent/next", nil, "X-Agent-ID", "gone")
+	if rec.Code != http.StatusNotFound {
+		t.Errorf("status = %d, want %d", rec.Code, http.StatusNotFound)
+	}
+}

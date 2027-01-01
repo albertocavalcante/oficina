@@ -6,12 +6,14 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
 	"runtime"
+	"sync"
 	"syscall"
 	"time"
 
@@ -99,9 +101,13 @@ func notifyShutdown(parent context.Context) (context.Context, context.CancelFunc
 	return signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM)
 }
 
+// errUnknownAgent reports that the server has no record of this agent.
+var errUnknownAgent = errors.New("the server does not know this agent")
+
 type agentRunner struct {
 	serverURL  string
 	name       string
+	idMu       sync.Mutex // guards agentID, which a heartbeat can change
 	agentID    string
 	labels     []string
 	logger     *slog.Logger
@@ -112,16 +118,12 @@ type agentRunner struct {
 }
 
 func (a *agentRunner) run(ctx context.Context) error {
-	// Register with server.
-	agent, err := a.register(ctx)
-	if err != nil {
+	if err := a.join(ctx); err != nil {
 		return fmt.Errorf("registration failed: %w", err)
 	}
-	a.agentID = agent.ID
-	a.logger.Info("registered with server",
-		"agent_id", a.agentID,
-		"name", agent.Name,
-	)
+
+	// rejoined is set between registering again and the next accepted poll.
+	rejoined := false
 
 	// Poll loop.
 	a.logger.Info("polling for jobs", "server", a.serverURL)
@@ -134,6 +136,15 @@ func (a *agentRunner) run(ctx context.Context) error {
 		}
 
 		job, err := a.pollForJob(ctx)
+		// A server that forgets the agent again at once is asked again only
+		// after the usual pause.
+		if errors.Is(err, errUnknownAgent) && !rejoined {
+			rejoined = true
+			a.logger.Warn("registering again", "reason", err)
+			err = a.join(ctx)
+		} else {
+			rejoined = false
+		}
 		if err != nil {
 			if ctx.Err() != nil {
 				continue // stopping, the request was cancelled
@@ -152,6 +163,26 @@ func (a *agentRunner) run(ctx context.Context) error {
 		a.logger.Info("job received", "id", job.ID, "name", job.Name)
 		a.executeJob(ctx, job)
 	}
+}
+
+// join registers with the server and adopts the ID it assigns.
+func (a *agentRunner) join(ctx context.Context) error {
+	agent, err := a.register(ctx)
+	if err != nil {
+		return err
+	}
+	a.idMu.Lock()
+	a.agentID = agent.ID
+	a.idMu.Unlock()
+	a.logger.Info("registered with server", "agent_id", agent.ID, "name", agent.Name)
+	return nil
+}
+
+// id returns the ID the server assigned to this agent.
+func (a *agentRunner) id() string {
+	a.idMu.Lock()
+	defer a.idMu.Unlock()
+	return a.agentID
 }
 
 func (a *agentRunner) register(ctx context.Context) (*models.Agent, error) {
@@ -175,6 +206,10 @@ func (a *agentRunner) register(ctx context.Context) (*models.Agent, error) {
 	}
 	defer func() { _ = resp.Body.Close() }()
 
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("server answered %s", resp.Status)
+	}
+
 	var agent models.Agent
 	if err := json.NewDecoder(resp.Body).Decode(&agent); err != nil {
 		return nil, err
@@ -187,7 +222,7 @@ func (a *agentRunner) pollForJob(ctx context.Context) (*models.Job, error) {
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("X-Agent-ID", a.agentID)
+	req.Header.Set("X-Agent-ID", a.id())
 
 	resp, err := a.pollClient.Do(req)
 	if err != nil {
@@ -195,8 +230,14 @@ func (a *agentRunner) pollForJob(ctx context.Context) (*models.Job, error) {
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	if resp.StatusCode == http.StatusNoContent {
+	switch resp.StatusCode {
+	case http.StatusOK:
+	case http.StatusNoContent:
 		return nil, nil
+	case http.StatusNotFound:
+		return nil, errUnknownAgent
+	default:
+		return nil, fmt.Errorf("server answered %s", resp.Status)
 	}
 
 	var job models.Job
@@ -219,7 +260,13 @@ func (a *agentRunner) sendHeartbeats(ctx context.Context) {
 		case <-ticker.C:
 		}
 
-		if err := a.beat(ctx, interval); err != nil {
+		err := a.beat(ctx, interval)
+		if errors.Is(err, errUnknownAgent) {
+			// A busy agent does not poll, so this is where it finds out.
+			a.logger.Warn("registering again", "reason", err)
+			err = a.join(ctx)
+		}
+		if err != nil && ctx.Err() == nil {
 			a.logger.Warn("heartbeat failed", "error", err)
 		}
 	}
@@ -246,19 +293,29 @@ func (a *agentRunner) beat(ctx context.Context, timeout time.Duration) error {
 	if err != nil {
 		return err
 	}
-	req.Header.Set("X-Agent-ID", a.agentID)
+	req.Header.Set("X-Agent-ID", a.id())
 	resp, err := beatClient.Do(req)
 	if err != nil {
 		return err
 	}
-	return resp.Body.Close()
+	_ = resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound {
+		return errUnknownAgent
+	}
+	return nil
 }
 
 func (a *agentRunner) executeJob(ctx context.Context, job *models.Job) {
 	// Heartbeats continue while the agent stops, until the job is reported.
 	beatCtx, stopBeats := context.WithCancel(context.WithoutCancel(ctx))
 	defer stopBeats()
-	go a.sendHeartbeats(beatCtx)
+	var beats sync.WaitGroup
+	beats.Go(func() { a.sendHeartbeats(beatCtx) })
+	// The poll loop may register again only once the heartbeats are over.
+	defer func() {
+		stopBeats()
+		beats.Wait()
+	}()
 
 	// Uploads outlive a stopping agent. Each grace counts from the stop, and is
 	// shared by all the uploads of its kind.
@@ -392,7 +449,7 @@ func (a *agentRunner) report(ctx context.Context, jobID, what string, body []byt
 		return false, err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-Agent-ID", a.agentID)
+	req.Header.Set("X-Agent-ID", a.id())
 
 	resp, err := a.client.Do(req)
 	if err != nil {

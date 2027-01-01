@@ -222,8 +222,12 @@ func (s *Server) handleClaimJob(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// An agent that asks for work is alive and idle.
-	s.store.AbandonJob(agentID)
+	// An agent that asks for work is alive and idle. An unknown one, as after
+	// a server restart, is told to register again.
+	if err := s.store.AbandonJob(agentID); err != nil {
+		storeError(w, err)
+		return
+	}
 
 	// Try immediately.
 	if job := s.store.ClaimJob(agentID); job != nil {

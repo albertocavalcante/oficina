@@ -175,18 +175,19 @@ func (s *Store) CompleteJob(jobID, agentID string, result *models.AgentJobResult
 
 // AbandonJob is called when an agent asks for work: it is idle, so a job still
 // assigned to it will never be reported.
-func (s *Store) AbandonJob(agentID string) {
+func (s *Store) AbandonJob(agentID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	agent, ok := s.agents[agentID]
 	if !ok {
-		return
+		return fmt.Errorf("agent %s: %w", agentID, ErrNotFound)
 	}
 	agent.LastSeen = s.now()
 	if job, ok := s.jobs[agent.CurrentJob]; ok {
 		s.finishLocked(job, models.JobStatusFailed, errAgentMovedOn)
 	}
+	return nil
 }
 
 func (s *Store) runningJobLocked(jobID, agentID string) (*models.Job, error) {
