@@ -225,6 +225,17 @@ func (a *agentRunner) sendHeartbeats(ctx context.Context) {
 	}
 }
 
+// beatClient never reuses a connection. A heartbeat that hits its deadline just
+// as its response arrives makes the transport close that connection, which a
+// pooled one may by then be lending to a log or result upload.
+var beatClient = &http.Client{Transport: unpooledTransport()}
+
+func unpooledTransport() *http.Transport {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.DisableKeepAlives = true
+	return transport
+}
+
 // beat sends one heartbeat. It gives up after timeout, so that a stalled
 // request does not hold back the next one.
 func (a *agentRunner) beat(ctx context.Context, timeout time.Duration) error {
@@ -236,7 +247,7 @@ func (a *agentRunner) beat(ctx context.Context, timeout time.Duration) error {
 		return err
 	}
 	req.Header.Set("X-Agent-ID", a.agentID)
-	resp, err := a.client.Do(req)
+	resp, err := beatClient.Do(req)
 	if err != nil {
 		return err
 	}
